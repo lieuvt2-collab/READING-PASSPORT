@@ -5,7 +5,7 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
-  ChevronRight,
+  Gamepad2,
   Heart,
   LogOut,
   Menu,
@@ -13,8 +13,6 @@ import {
   Pencil,
   Quote,
   Sparkles,
-  Star,
-  Trophy,
   User,
   X,
 } from 'lucide-react';
@@ -32,24 +30,24 @@ import { DEFAULT_READER_PORTRAIT, getMoodById } from '../data/passportStore';
 import { AvatarStamp } from './AvatarStamp';
 import { JourneyMap } from './JourneyMap';
 import { CheckInForm } from './CheckInForm';
-import { LeaderboardCard } from './LeaderboardCard';
+import { AchievementsView, STAGE_BADGES } from './AchievementsView';
 import { AvatarModal } from './AvatarModal';
 import { EditProfileModal } from './EditProfileModal';
 import { BookWorldView } from './BookWorldView';
 import { AiCompanionModal } from './AiCompanionModal';
+import { MiniGameView } from './MiniGameView';
 import {
   BookStackLargeIcon,
-  CheckInCalendarLargeIcon,
   CheckInPinIcon,
   HistoryCalendarIcon,
   HouseStoryIcon,
   LibraryStackIcon,
-  OpenBookClockIcon,
   PassportBookIcon,
   TrophyLaurelIcon,
 } from './StorybookIcons';
 
-const SIDEBAR_ROBOT_IMG = '/src/assets/images/sidebar_reading_robot_1796870870256.jpg';
+const SIDEBAR_CASTLE_BOOK_IMG = '/src/assets/images/sidebar_castle_book_1796892114009.jpg';
+const HOME_HERO_LIBRARY_IMG = '/src/assets/images/home_hero_library_1796892111996.jpg';
 const SKY_CANOPY_IMG = '/src/assets/images/sky_canopy_backdrop_1796869421279.jpg';
 
 const NAV_3D_ICONS: Record<SidebarView, string> = {
@@ -58,6 +56,7 @@ const NAV_3D_ICONS: Record<SidebarView, string> = {
   history: '/src/assets/images/nav_icon_history_1796872608596.jpg',
   library: '/src/assets/images/nav_icon_library_1796872609858.jpg',
   checkin: '/src/assets/images/nav_icon_checkin_1796872610541.jpg',
+  minigame: '/src/assets/images/nav_icon_minigame_1796890663011.jpg',
   achievements: '/src/assets/images/nav_icon_trophy_1796872610544.jpg',
 };
 
@@ -86,17 +85,24 @@ interface DashboardViewProps {
   onLogout: () => void;
 }
 
-type SidebarView = 'home' | 'passport' | 'history' | 'library' | 'checkin' | 'achievements';
+type SidebarView =
+  | 'home'
+  | 'passport'
+  | 'history'
+  | 'library'
+  | 'checkin'
+  | 'minigame'
+  | 'achievements';
 
 function SidebarBrandLogo() {
   return (
-    <div className="flex flex-col items-center text-center select-none relative">
-      <div className="relative">
+    <div className="flex flex-col items-center text-center select-none relative pt-1">
+      <div className="relative flex items-center justify-center">
         <div
           aria-hidden="true"
-          className="absolute inset-0 -m-2 rounded-full bg-amber-300/20 blur-xl pointer-events-none"
+          className="absolute inset-0 -m-2 rounded-full bg-amber-300/25 blur-xl pointer-events-none"
         />
-        <svg viewBox="0 0 116 68" className="w-[96px] h-[56px] relative drop-shadow-[0_6px_12px_rgba(3,18,36,0.45)]" aria-hidden="true">
+        <svg viewBox="0 0 144 68" className="w-[124px] h-[58px] relative drop-shadow-[0_6px_12px_rgba(3,18,48,0.55)]" aria-hidden="true">
           <defs>
             <linearGradient id="logoBookGold" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#FFF7CC" />
@@ -108,51 +114,46 @@ function SidebarBrandLogo() {
               <stop offset="100%" stopColor="#FEF3C7" />
             </linearGradient>
           </defs>
-          {/* Warm magic light behind open book */}
-          <ellipse cx="58" cy="34" rx="34" ry="20" fill="#FDE047" opacity="0.22" />
-          {/* Rising golden adventure stars */}
-          <polygon points="58,3 60.4,9.2 67,9.8 62,14 63.5,20.4 58,17 52.5,20.4 54,14 49,9.8 55.6,9.2" fill="#FDE047" stroke="#D97706" strokeWidth="1" />
-          <polygon points="35,12 36.6,15.8 40.8,16.2 37.6,18.8 38.6,22.8 35,20.6 31.4,22.8 32.4,18.8 29.2,16.2 33.4,15.8" fill="#FEF08A" />
-          <polygon points="81,12 82.6,15.8 86.8,16.2 83.6,18.8 84.6,22.8 81,20.6 77.4,22.8 78.4,18.8 75.2,16.2 79.4,15.8" fill="#FEF08A" />
-          <circle cx="22" cy="27" r="2.3" fill="#FDE047" />
-          <circle cx="94" cy="27" r="2.3" fill="#FDE047" />
-          {/* Outer 3D leather cover */}
+          {/* Left & Right Golden Laurel Wreaths */}
+          <path d="M26 54 C12 46, 10 30, 20 18" fill="none" stroke="#FACC15" strokeWidth="2.8" strokeLinecap="round" />
+          <ellipse cx="14" cy="40" rx="5" ry="2.5" transform="rotate(-38 14 40)" fill="#FDE047" />
+          <ellipse cx="13" cy="30" rx="4.8" ry="2.4" transform="rotate(-18 13 30)" fill="#FACC15" />
+          <ellipse cx="18" cy="49" rx="4.5" ry="2.3" transform="rotate(-55 18 49)" fill="#F59E0B" />
+
+          <path d="M118 54 C132 46, 134 30, 124 18" fill="none" stroke="#FACC15" strokeWidth="2.8" strokeLinecap="round" />
+          <ellipse cx="130" cy="40" rx="5" ry="2.5" transform="rotate(38 130 40)" fill="#FDE047" />
+          <ellipse cx="131" cy="30" rx="4.8" ry="2.4" transform="rotate(18 131 30)" fill="#FACC15" />
+          <ellipse cx="126" cy="49" rx="4.5" ry="2.3" transform="rotate(55 126 49)" fill="#F59E0B" />
+
+          {/* Sunburst glow & star above book */}
+          <ellipse cx="72" cy="36" rx="34" ry="20" fill="#FDE047" opacity="0.28" />
+          <polygon points="72,4 74.5,10.5 81.5,11 76,15.4 77.6,22 72,18.2 66.4,22 68,15.4 62.5,11 69.5,10.5" fill="#FEF08A" stroke="#D97706" strokeWidth="0.9" />
+          {/* Open Golden Storybook */}
           <path
-            d="M14 55 Q36 46 58 53 Q80 46 102 55 L96 34 Q78 27 58 34 Q38 27 20 34 Z"
+            d="M28 55 Q50 46 72 53 Q94 46 116 55 L110 34 Q92 27 72 34 Q52 27 34 34 Z"
             fill="url(#logoBookGold)"
             stroke="#B45309"
-            strokeWidth="2.4"
+            strokeWidth="2.2"
             strokeLinejoin="round"
           />
-          {/* Plump open cream pages */}
           <path
-            d="M19 50 Q38 42 58 49 Q78 42 97 50 L92 31 Q76 25 58 32 Q40 25 24 31 Z"
+            d="M33 50 Q52 42 72 49 Q92 42 111 50 L106 31 Q90 25 72 32 Q54 25 38 31 Z"
             fill="url(#logoPageCream)"
             stroke="#F59E0B"
-            strokeWidth="2"
+            strokeWidth="1.8"
             strokeLinejoin="round"
           />
-          <line x1="58" y1="32" x2="58" y2="49" stroke="#D97706" strokeWidth="2.2" />
-          <path d="M29 36 Q42 33 52 37 M28 42 Q42 39 52 43 M64 37 Q74 33 87 36 M64 43 Q74 39 88 42" stroke="#EAB308" strokeWidth="1.6" strokeLinecap="round" fill="none" />
-          {/* Bottom golden adventure spine rim */}
-          <path d="M13 58 Q36 50 58 57 Q80 50 103 58" fill="none" stroke="#FBBF24" strokeWidth="3.6" strokeLinecap="round" />
+          <line x1="72" y1="32" x2="72" y2="49" stroke="#D97706" strokeWidth="2" />
         </svg>
       </div>
-      <p className="font-display font-extrabold text-[22px] leading-[1.08] text-white tracking-tight mt-1 drop-shadow-[0_3px_8px_rgba(3,18,36,0.5)]">
-        Hộ Chiếu
+      <p className="font-display font-extrabold text-[21px] leading-[1.08] tracking-wide mt-0.5 bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(3,18,48,0.65)]">
+        HỘ CHIẾU
         <br />
-        <span className="text-[#FFE985]">Đọc Sách</span>
+        ĐỌC SÁCH
       </p>
-      <svg viewBox="0 0 132 14" className="w-28 h-3.5 mt-1" aria-hidden="true">
-        <path
-          d="M14 5 Q66 13 118 5"
-          fill="none"
-          stroke="#FACC15"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
-        <polygon points="66,7 67.5,9.6 70.5,10 68.2,11.8 68.8,14 66,12.7 63.2,14 63.8,11.8 61.5,10 64.5,9.6" fill="#FEF08A" />
-      </svg>
+      <p className="text-[9.5px] font-display font-extrabold tracking-[0.16em] text-sky-100/90 mt-1">
+        THE READING PASSPORT
+      </p>
     </div>
   );
 }
@@ -260,6 +261,7 @@ export function DashboardView({
   onLogout,
 }: DashboardViewProps) {
   const [activeView, setActiveView] = useState<SidebarView>('home');
+  const [targetCheckInBook, setTargetCheckInBook] = useState<number | undefined>(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
@@ -268,10 +270,14 @@ export function DashboardView({
   const [robotFailed, setRobotFailed] = useState(false);
   const [canopyFailed, setCanopyFailed] = useState(false);
   const [failedNavIcons, setFailedNavIcons] = useState<Record<string, boolean>>({});
+  const [statDetailModal, setStatDetailModal] = useState<'books' | 'rank' | 'lastRead' | null>(null);
+
+  const unlockedStageCount = STAGE_BADGES.filter((b) => stats.totalBooks >= b.targetBooks).length;
 
   const navItems: {
     id: SidebarView;
     label: string;
+    subBadge?: string;
     Icon: ComponentType<{ className?: string }>;
     disabled?: boolean;
   }[] = [
@@ -285,11 +291,33 @@ export function DashboardView({
       Icon: CheckInPinIcon,
       disabled: isAdminInspect,
     },
-    { id: 'achievements', label: 'Thành tích & Huy hiệu', Icon: TrophyLaurelIcon },
+    {
+      id: 'minigame',
+      label: 'Mini Game',
+      subBadge: stats.totalBooks > 0 ? `Mức ${Math.min(5, ((stats.totalBooks - 1) % 5) + 1)}/5` : '5 mức/chặng',
+      Icon: Gamepad2,
+    },
+    {
+      id: 'achievements',
+      label: 'Thành tích & Huy hiệu',
+      subBadge: unlockedStageCount > 0 ? `${unlockedStageCount}/4 huy hiệu` : undefined,
+      Icon: TrophyLaurelIcon,
+    },
   ];
 
   const handleSelectNav = (id: SidebarView) => {
+    if (id !== 'checkin') {
+      setTargetCheckInBook(undefined);
+    }
     setActiveView(id);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCheckInForBook = (bookNum?: number) => {
+    if (isAdminInspect) return;
+    setTargetCheckInBook(bookNum ?? stats.totalBooks + 1);
+    setActiveView('checkin');
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -305,18 +333,14 @@ export function DashboardView({
     citizen.avatarPhoto || (citizen.avatarStamp === 'book' ? DEFAULT_READER_PORTRAIT : undefined);
 
   const sidebarContent = (
-    <div className="h-full flex flex-col justify-between bg-gradient-to-b from-[#0A5A6C] via-[#073E56] to-[#07213E] text-white pt-4 pb-3 select-none overflow-y-auto relative border-r border-cyan-200/20">
-      {/* Subtle storybook starlight & open-book aura */}
+    <div className="h-full flex flex-col justify-between bg-gradient-to-b from-[#08307E] via-[#0B429D] to-[#06225E] text-white pt-4 pb-0 select-none overflow-y-auto relative border-r border-sky-300/25">
+      {/* Soft top starlight radial glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(125,211,252,0.22),transparent_72%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-[radial-gradient(ellipse_at_bottom,rgba(250,204,21,0.14),transparent_74%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(147,197,253,0.24),transparent_72%)]"
       />
 
-      {/* Top Logo + 6 Cream-White 3D Storybook Cards */}
+      {/* Top Logo + Royal Blue Navigation with Golden Glossy Active Pill */}
       <div className="space-y-4 relative z-10">
         <div className="px-3 flex items-center justify-between md:justify-center">
           <button
@@ -330,13 +354,13 @@ export function DashboardView({
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             aria-label="Đóng menu"
-            className="md:hidden p-1.5 rounded-lg text-cyan-100 hover:bg-white/10 cursor-pointer"
+            className="md:hidden p-1.5 rounded-lg text-sky-100 hover:bg-white/10 cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        <nav aria-label="Điều hướng Hộ Chiếu Đọc Sách" className="px-2.5 space-y-2">
+        <nav aria-label="Điều hướng Hộ Chiếu Đọc Sách" className="px-2.5 space-y-1.5">
           {navItems
             .filter((item) => !item.disabled)
             .map((item) => {
@@ -348,17 +372,17 @@ export function DashboardView({
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectNav(item.id)}
-                  className={`group w-full min-h-[54px] px-2.5 py-2 rounded-[16px] flex items-center gap-2.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                  className={`group w-full min-h-[48px] px-3 py-1.5 rounded-full flex items-center gap-3 text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
                     active
-                      ? 'bg-gradient-to-b from-[#FFF3A3] via-[#FFD94A] to-[#F5B014] text-[#2B1700] border-2 border-[#FFFBE0] border-b-[4px] border-b-[#C27803] shadow-[0_0_20px_rgba(253,224,71,0.52),0_6px_14px_rgba(3,20,38,0.34)] -translate-y-0.5'
-                      : 'bg-gradient-to-b from-[#FFFDF8] via-[#FFF9EC] to-[#F7EEDB] text-[#0C2B52] border border-[#F3E5CA] border-b-[3.5px] border-b-[#D4C19B] shadow-[0_5px_12px_rgba(3,20,38,0.28)] hover:-translate-y-0.5 hover:from-[#FFFFFF] hover:to-[#FFF2D4] hover:shadow-[0_8px_18px_rgba(3,20,38,0.34)] active:translate-y-0.5'
+                      ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C] border-2 border-[#FFFCE0] shadow-[0_0_22px_rgba(250,204,21,0.58),0_6px_14px_rgba(4,20,56,0.38)] scale-[1.02]'
+                      : 'text-white/95 hover:bg-white/12 hover:translate-x-0.5'
                   }`}
                 >
                   <span
-                    className={`w-10 h-10 rounded-[12px] shrink-0 overflow-hidden flex items-center justify-center bg-[#FFFBF0] transition-transform duration-150 group-hover:scale-105 ${
+                    className={`w-9 h-9 rounded-xl shrink-0 overflow-hidden flex items-center justify-center transition-transform duration-150 group-hover:scale-105 ${
                       active
-                        ? 'ring-2 ring-white/95 shadow-[0_3px_8px_rgba(180,83,9,0.35)]'
-                        : 'ring-1 ring-amber-200/80 shadow-[inset_0_1px_2px_rgba(255,255,255,0.95),0_2px_5px_rgba(12,43,82,0.14)]'
+                        ? 'bg-white/95 ring-2 ring-white shadow-sm'
+                        : 'bg-white/90 ring-1 ring-white/40 shadow-sm'
                     }`}
                   >
                     {!imgFailed ? (
@@ -369,79 +393,64 @@ export function DashboardView({
                         onError={() =>
                           setFailedNavIcons((prev) => ({ ...prev, [item.id]: true }))
                         }
-                        className="w-full h-full object-cover scale-105"
+                        className="w-full h-full object-cover scale-108"
                       />
                     ) : (
-                      <FallbackIcon className="w-7 h-7" />
+                      <FallbackIcon className="w-6 h-6" />
                     )}
                   </span>
-                  <span className="flex-1 min-w-0 font-display font-extrabold text-[13px] leading-[1.2] tracking-tight">
-                    {item.label}
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-display font-extrabold text-[13.5px] leading-tight tracking-tight">
+                      {item.label}
+                    </span>
+                    {item.subBadge && (
+                      <span
+                        className={`block font-mono text-[10px] font-bold leading-tight mt-0.5 ${
+                          active ? 'text-[#5C2B07]' : 'text-[#FFE57F]'
+                        }`}
+                      >
+                        {item.subBadge}
+                      </span>
+                    )}
                   </span>
-                  {active && (
-                    <Star
-                      className="w-3.5 h-3.5 shrink-0 fill-[#B45309] text-[#B45309] drop-shadow-2xs"
-                      aria-hidden="true"
-                    />
-                  )}
                 </button>
               );
             })}
         </nav>
       </div>
 
-      {/* Bottom Clickable 3D Reading Robot Mascot (Opens Smart AI Chat) */}
-      <div className="px-2.5 pt-2 relative z-10 flex flex-col items-center">
-        <button
-          type="button"
-          onClick={() => {
-            setMobileMenuOpen(false);
-            setAiChatOpen(true);
-          }}
-          aria-label="Mở trợ lý Robot AI thông minh để hỏi đáp về sách"
-          className="group w-full rounded-2xl px-1.5 pt-1 pb-2 flex flex-col items-center text-center cursor-pointer transition-all duration-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300"
-        >
-          {/* Floating storybook golden stars around mascot */}
-          <svg
-            viewBox="0 0 180 34"
-            className="w-40 h-7 -mb-4 relative z-20 pointer-events-none transition-transform duration-200 group-hover:-translate-y-0.5"
-            aria-hidden="true"
+      {/* Bottom Magical Open-Book Castle Artwork + Robot AI Quick Trigger */}
+      <div className="relative mt-3 pt-2 z-10 overflow-hidden">
+        <div className="px-3 pb-1 relative z-20 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setAiChatOpen(true);
+            }}
+            aria-label="Mở trợ lý Robot AI thông minh để hỏi đáp về sách"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-[#FFE985] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] border border-[#FFFBE0] text-[11.5px] font-display font-extrabold shadow-[0_6px_16px_rgba(250,204,21,0.45)] transition-transform hover:scale-105 cursor-pointer"
           >
-            <polygon points="28,16 30,21 35,21.5 31.2,24.8 32.3,29.8 28,27.2 23.7,29.8 24.8,24.8 21,21.5 26,21" fill="#FDE047" />
-            <polygon points="150,10 151.6,14 156,14.5 152.7,17.2 153.6,21.2 150,19 146.4,21.2 147.3,17.2 144,14.5 148.4,14" fill="#FEF08A" />
-            <circle cx="132" cy="24" r="2" fill="#7DD3FC" opacity="0.85" />
-            <circle cx="48" cy="11" r="1.8" fill="#FEF08A" opacity="0.9" />
-          </svg>
-
-          {!robotFailed ? (
-            <div className="w-32 h-32 overflow-hidden [mask-image:radial-gradient(ellipse_84%_84%_at_50%_50%,black_62%,transparent_100%)] transition-transform duration-200 group-hover:scale-105">
-              <img
-                src={SIDEBAR_ROBOT_IMG}
-                alt="Chú robot AI 3D đang đọc sách — nhấn để trò chuyện"
-                referrerPolicy="no-referrer"
-                onError={() => setRobotFailed(true)}
-                className="w-full h-full object-cover scale-105 mix-blend-lighten"
-              />
-            </div>
-          ) : (
-            <div className="w-16 h-16 rounded-full bg-amber-300/20 border border-amber-300/50 flex items-center justify-center my-3">
-              <Sparkles className="w-7 h-7 text-[#FDE047]" aria-hidden="true" />
-            </div>
-          )}
-
-          <span className="-mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#FFE875] via-[#FACC15] to-[#F59E0B] text-[#2B1700] text-[11.5px] font-display font-extrabold shadow-[0_4px_14px_rgba(250,204,21,0.45)] group-hover:brightness-105 transition-all">
             <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Hỏi AI thông minh</span>
-          </span>
+            <span>Hỏi Robot AI</span>
+          </button>
+        </div>
 
-          {/* Subtle stacked mini storybook cushion accent */}
-          <div className="mt-1.5 flex items-center justify-center gap-1.5 pointer-events-none opacity-90">
-            <BookStackLargeIcon className="w-9 h-7 drop-shadow-[0_3px_6px_rgba(3,18,36,0.45)]" />
-            <span className="font-display text-[11px] font-bold text-[#CBEBF7]/90 tracking-wide">
-              Khám phá tri thức
-            </span>
+        {!robotFailed ? (
+          <div className="relative w-full h-[156px] -mt-3 pointer-events-none select-none overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_24%,black_100%)]">
+            <img
+              src={SIDEBAR_CASTLE_BOOK_IMG}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setRobotFailed(true)}
+              className="w-full h-full object-cover object-center"
+            />
           </div>
-        </button>
+        ) : (
+          <div className="py-4 flex justify-center opacity-80">
+            <BookStackLargeIcon className="w-12 h-9" />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -472,7 +481,7 @@ export function DashboardView({
         {!canopyFailed && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 inset-x-0 h-[250px] z-10 overflow-hidden [mask-image:linear-gradient(to_bottom,black_52%,transparent_100%)]"
+            className="pointer-events-none absolute top-0 inset-x-0 h-[250px] z-0 overflow-hidden [mask-image:linear-gradient(to_bottom,black_52%,transparent_100%)]"
           >
             <img
               src={SKY_CANOPY_IMG}
@@ -529,249 +538,278 @@ export function DashboardView({
             </div>
           )}
 
-          <section
-            aria-label="Thông tin Hộ chiếu cá nhân"
-            className="bg-white/90 backdrop-blur-md rounded-[26px] border border-white/95 shadow-[0_10px_28px_rgba(14,74,132,0.13)] px-4 sm:px-6 py-4"
-          >
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
-              {/* Avatar + Student Identity */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
-                <div className="relative w-fit shrink-0">
-                  <AvatarStamp
-                    stamp={citizen.avatarStamp}
-                    photoUrl={avatarPhotoToShow}
-                    altName={citizen.fullName}
-                    size="xl"
-                  />
-                  <div className="absolute -top-2.5 -right-2 pointer-events-none">
-                    <CuteCrownIcon />
-                  </div>
-                </div>
-
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
-                    <span className="tracking-wide">
-                      <span className="text-[#EA580C]">READER</span>{' '}
-                      <span className="text-[#0B224C]">FSC</span>
-                    </span>
-                    <span className="text-slate-400" aria-hidden="true">·</span>
-                    <span className="font-mono text-[#0F2F6B]">ID {citizen.citizenId}</span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#D8E6FB] text-[#143772] font-extrabold text-[11px]">
-                      Lớp {citizen.className}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <h1 className="font-display text-2xl sm:text-[31px] font-extrabold text-[#0B224C] leading-tight truncate">
-                      {citizen.fullName}
-                    </h1>
-                    <button
-                      type="button"
-                      onClick={() => setEditOpen(true)}
-                      aria-label="Sửa thông tin học sinh"
-                      className="p-1 rounded-lg text-[#143772] hover:bg-blue-50 transition-colors cursor-pointer shrink-0"
-                    >
-                      <Pencil className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-700 font-medium">
-                    <span className="inline-flex items-center gap-1">
-                      <User className="w-3.5 h-3.5 text-[#3B82F6]" aria-hidden="true" />
-                      <span>
-                        Biệt danh: <strong className="text-[#0B224C]">{citizen.nickname}</strong>
-                      </span>
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">|</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Heart className="w-3.5 h-3.5 text-[#EC4899] fill-[#F472B6]" aria-hidden="true" />
-                      <span>
-                        Sở thích: <strong className="text-[#0B224C]">{citizen.favoriteGenre}</strong>
-                      </span>
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">|</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                      <span>
-                        Năm học: <strong className="text-[#0B224C]">{citizen.schoolYear}</strong>
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setAvatarOpen(true)}
-                      className="px-4 py-1 min-h-[34px] rounded-full border border-[#B8D4F6] bg-white hover:bg-[#F0F7FF] text-[#102E63] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                      <span>Thêm ảnh đại diện</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setEditOpen(true)}
-                      className="px-5 py-1 min-h-[34px] rounded-full bg-gradient-to-r from-[#2864EB] to-[#133D9C] hover:from-[#1D4ED8] hover:to-[#0F317E] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap cursor-pointer"
-                    >
-                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Chỉnh sửa thông tin</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right 3 Framed Storybook Stat Cards matching image_5f2adc6d.png */}
-              <div className="grid grid-cols-3 gap-3 shrink-0 pt-4 xl:pt-2 items-stretch">
-                {/* Sách đã đọc */}
-                <div className="relative rounded-[20px] bg-gradient-to-b from-[#EDF6FF] to-[#DFF0FF] border-2 border-[#B3D8FC] px-3 pt-6 pb-3 text-center flex flex-col items-center justify-center min-w-[98px] sm:min-w-[118px] shadow-[0_4px_12px_rgba(24,104,196,0.1)]">
-                  <div className="absolute -top-4 left-1/2 -translate-x-1/2">
-                    <OpenBookStatTopIcon />
-                  </div>
-                  <p className="text-[11.5px] font-bold text-[#143772] leading-tight">
-                    Sách đã đọc
-                  </p>
-                  <p className="font-display text-2xl sm:text-[28px] font-extrabold text-[#0B224C] tabular-nums leading-tight mt-0.5">
-                    {stats.totalBooks}
-                  </p>
-                </div>
-
-                {/* Thứ hạng — Crowned Golden Shield Crest + M/Y/F detail */}
-                <div className="relative rounded-[22px] bg-gradient-to-b from-[#FFF9DD] via-[#FFEFB2] to-[#FDE08B] border-[2.5px] border-[#F59E0B] px-3 pt-6 pb-2.5 text-center flex flex-col items-center justify-center min-w-[110px] sm:min-w-[136px] shadow-[0_6px_18px_rgba(245,158,11,0.28)]">
-                  <div className="absolute -top-6 left-1/2 -translate-x-1/2">
-                    <CrownLaurelStatTopIcon />
-                  </div>
-                  <p className="text-[11.5px] font-extrabold text-[#78350F] leading-tight">
-                    Thứ hạng
-                  </p>
-                  <div className="mt-1 flex items-center justify-center gap-1">
-                    <span className="text-[#F59E0B] text-xs" aria-hidden="true">★</span>
-                    <span className="px-3.5 py-0.5 rounded-full bg-gradient-to-b from-[#FF8B1F] to-[#EA580C] text-white font-display text-lg sm:text-xl font-extrabold tabular-nums leading-tight shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_2px_6px_rgba(234,88,12,0.38)]">
-                      #{stats.overallRank}
-                    </span>
-                    <span className="text-[#F59E0B] text-xs" aria-hidden="true">★</span>
-                  </div>
-                  <p className="mt-1 font-mono text-[9.5px] font-bold text-[#92400E]/90 tabular-nums whitespace-nowrap">
-                    M #{stats.monthlyRank} · Y #{stats.yearlyRank} · F #{stats.overallRank}
-                  </p>
-                </div>
-
-                {/* Lần đọc gần nhất */}
-                <div className="relative rounded-[20px] bg-gradient-to-b from-[#F5F1FF] to-[#EAE2FF] border-2 border-[#D2C2FA] px-3 pt-6 pb-3 text-center flex flex-col items-center justify-center min-w-[98px] sm:min-w-[118px] shadow-[0_4px_12px_rgba(124,58,237,0.1)]">
-                  <div className="absolute -top-4 left-1/2 -translate-x-1/2">
-                    <PinkCalendarStatTopIcon />
-                  </div>
-                  <p className="text-[11.5px] font-bold text-[#143772] leading-tight">
-                    Lần đọc gần nhất
-                  </p>
-                  <p className="font-display text-base sm:text-[19px] font-extrabold text-[#0B224C] tabular-nums leading-tight mt-0.5">
-                    {lastReadLabel}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 3 Illustrated Quick Action Cards Row */}
-          <section
-            aria-label="Truy cập nhanh chức năng đọc sách"
-            className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectNav('history')}
-              className={`rounded-[18px] px-4 py-2.5 border text-left flex items-center justify-between gap-2 transition-all cursor-pointer shadow-[0_5px_16px_rgba(20,58,125,0.08)] hover:-translate-y-0.5 ${
-                activeView === 'history'
-                  ? 'bg-[#FFF2C9] border-[#EAB308] ring-2 ring-[#FACC15]/50'
-                  : 'bg-gradient-to-r from-[#FFFDF5] via-[#FFF8E2] to-[#FEF0C8] border-[#F3DFA8]'
-              }`}
+          {/* Personal Passport Info Card: ONLY shown on Hộ chiếu cá nhân (NOT on Trang chủ) */}
+          {activeView === 'passport' && (
+            <section
+              aria-label="Thông tin Hộ chiếu cá nhân"
+              className="bg-white/90 backdrop-blur-md rounded-[26px] border border-white/95 shadow-[0_10px_28px_rgba(14,74,132,0.13)] px-4 sm:px-6 py-4"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <OpenBookClockIcon className="w-12 h-10 shrink-0 drop-shadow-xs" />
-                <div className="min-w-0">
-                  <p className="font-display text-[16px] font-extrabold text-[#0A1E44] truncate leading-tight">
-                    Lịch sử đọc sách
-                  </p>
-                  <p className="text-[11px] text-slate-600 truncate mt-0.5">
-                    Thời gian, tên sách, đánh giá
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#143772] shrink-0" aria-hidden="true" />
-            </button>
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+                {/* Avatar + Student Identity */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+                  <div className="relative w-fit shrink-0">
+                    <AvatarStamp
+                      stamp={citizen.avatarStamp}
+                      photoUrl={avatarPhotoToShow}
+                      altName={citizen.fullName}
+                      size="xl"
+                    />
+                    <div className="absolute -top-2.5 -right-2 pointer-events-none">
+                      <CuteCrownIcon />
+                    </div>
+                  </div>
 
-            <button
-              type="button"
-              onClick={() => handleSelectNav('library')}
-              className={`rounded-[18px] px-4 py-2.5 border text-left flex items-center justify-between gap-2 transition-all cursor-pointer shadow-[0_5px_16px_rgba(20,58,125,0.08)] hover:-translate-y-0.5 ${
-                activeView === 'library'
-                  ? 'bg-[#D9F6E7] border-[#16A34A] ring-2 ring-emerald-400/40'
-                  : 'bg-gradient-to-r from-[#F1FDF7] via-[#E7FAF0] to-[#D9F6E7] border-[#BBEAD0]'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <BookStackLargeIcon className="w-12 h-10 shrink-0 drop-shadow-xs" />
-                <div className="min-w-0">
-                  <p className="font-display text-[16px] font-extrabold text-[#0A1E44] truncate leading-tight">
-                    Thư viện sách
-                  </p>
-                  <p className="text-[11px] text-slate-600 truncate mt-0.5">
-                    Văn học · Truyện · Khoa học · Kỹ năng sống
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#143772] shrink-0" aria-hidden="true" />
-            </button>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+                      <span className="tracking-wide">
+                        <span className="text-[#EA580C]">READER</span>{' '}
+                        <span className="text-[#0B224C]">FSC</span>
+                      </span>
+                      <span className="text-slate-400" aria-hidden="true">·</span>
+                      <span className="font-mono text-[#0F2F6B]">ID {citizen.citizenId}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#D8E6FB] text-[#143772] font-extrabold text-[11px]">
+                        Lớp {citizen.className}
+                      </span>
+                    </div>
 
-            <button
-              type="button"
-              disabled={isAdminInspect}
-              onClick={() => handleSelectNav('checkin')}
-              className={`rounded-[18px] px-4 py-2.5 border text-left flex items-center justify-between gap-2 transition-all shadow-[0_7px_20px_rgba(23,64,153,0.26)] ${
-                isAdminInspect
-                  ? 'bg-slate-200 border-slate-300 text-slate-500 cursor-not-allowed'
-                  : activeView === 'checkin'
-                    ? 'bg-gradient-to-r from-[#2457D1] to-[#113184] border-[#FDE047] ring-2 ring-amber-300/60 text-white cursor-pointer'
-                    : 'bg-gradient-to-r from-[#5582EE] via-[#3461D6] to-[#1A42B2] border-[#6F97F5] text-white hover:-translate-y-0.5 cursor-pointer'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <CheckInCalendarLargeIcon className="w-10 h-10 shrink-0 drop-shadow-sm" />
-                <div className="min-w-0">
-                  <p className="font-display text-[16px] font-extrabold tracking-wide truncate leading-tight">
-                    CHECK IN
-                  </p>
-                  <p className="text-[11px] text-blue-100 truncate mt-0.5">
-                    Ghi nhận hành trình đọc sách
-                  </p>
+                    <div className="flex items-center gap-2">
+                      <h1 className="font-display text-2xl sm:text-[31px] font-extrabold text-[#0B224C] leading-tight truncate">
+                        {citizen.fullName}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => setEditOpen(true)}
+                        aria-label="Sửa thông tin học sinh"
+                        className="p-1 rounded-lg text-[#143772] hover:bg-blue-50 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-700 font-medium">
+                      <span className="inline-flex items-center gap-1">
+                        <User className="w-3.5 h-3.5 text-[#3B82F6]" aria-hidden="true" />
+                        <span>
+                          Biệt danh: <strong className="text-[#0B224C]">{citizen.nickname}</strong>
+                        </span>
+                      </span>
+                      <span className="text-slate-300" aria-hidden="true">|</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Heart className="w-3.5 h-3.5 text-[#EC4899] fill-[#F472B6]" aria-hidden="true" />
+                        <span>
+                          Sở thích: <strong className="text-[#0B224C]">{citizen.favoriteGenre}</strong>
+                        </span>
+                      </span>
+                      <span className="text-slate-300" aria-hidden="true">|</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                        <span>
+                          Năm học: <strong className="text-[#0B224C]">{citizen.schoolYear}</strong>
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAvatarOpen(true)}
+                        className="px-4 py-1 min-h-[34px] rounded-full border border-[#B8D4F6] bg-white hover:bg-[#F0F7FF] text-[#102E63] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                        <span>Thêm ảnh đại diện</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditOpen(true)}
+                        className="px-5 py-1 min-h-[34px] rounded-full bg-gradient-to-r from-[#2864EB] to-[#133D9C] hover:from-[#1D4ED8] hover:to-[#0F317E] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Chỉnh sửa thông tin</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right 3 Clickable Framed Storybook Stat Cards */}
+                <div className="grid grid-cols-3 gap-3 shrink-0 pt-4 xl:pt-2 items-stretch">
+                  {/* Sách đã đọc */}
+                  <button
+                    type="button"
+                    onClick={() => setStatDetailModal('books')}
+                    aria-label="Xem thông tin chi tiết Sách đã đọc"
+                    className="group relative rounded-[20px] bg-gradient-to-b from-[#EDF6FF] to-[#DFF0FF] hover:from-[#E0F0FF] hover:to-[#CFE6FF] border-2 border-[#B3D8FC] hover:border-[#60A5FA] px-3 pt-6 pb-3 text-center flex flex-col items-center justify-center min-w-[98px] sm:min-w-[118px] shadow-[0_4px_12px_rgba(24,104,196,0.1)] hover:shadow-[0_8px_20px_rgba(24,104,196,0.2)] transition-all duration-150 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 transition-transform duration-150 group-hover:scale-108">
+                      <OpenBookStatTopIcon />
+                    </div>
+                    <p className="text-[11.5px] font-bold text-[#143772] leading-tight">
+                      Sách đã đọc
+                    </p>
+                    <p className="font-display text-2xl sm:text-[28px] font-extrabold text-[#0B224C] tabular-nums leading-tight mt-0.5">
+                      {stats.totalBooks}
+                    </p>
+                    <span className="mt-0.5 text-[10px] font-semibold text-[#1D4ED8]/85 group-hover:underline">
+                      Xem chi tiết
+                    </span>
+                  </button>
+
+                  {/* Thứ hạng */}
+                  <button
+                    type="button"
+                    onClick={() => setStatDetailModal('rank')}
+                    aria-label="Xem thông tin chi tiết Thứ hạng"
+                    className="group relative rounded-[22px] bg-gradient-to-b from-[#FFF9DD] via-[#FFEFB2] to-[#FDE08B] hover:brightness-[1.03] border-[2.5px] border-[#F59E0B] px-3 pt-6 pb-2.5 text-center flex flex-col items-center justify-center min-w-[110px] sm:min-w-[136px] shadow-[0_6px_18px_rgba(245,158,11,0.28)] hover:shadow-[0_10px_24px_rgba(245,158,11,0.38)] transition-all duration-150 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#D97706]"
+                  >
+                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 transition-transform duration-150 group-hover:scale-108">
+                      <CrownLaurelStatTopIcon />
+                    </div>
+                    <p className="text-[11.5px] font-extrabold text-[#78350F] leading-tight">
+                      Thứ hạng
+                    </p>
+                    <div className="mt-1 flex items-center justify-center gap-1">
+                      <span className="text-[#F59E0B] text-xs" aria-hidden="true">★</span>
+                      <span className="px-3.5 py-0.5 rounded-full bg-gradient-to-b from-[#FF8B1F] to-[#EA580C] text-white font-display text-lg sm:text-xl font-extrabold tabular-nums leading-tight shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_2px_6px_rgba(234,88,12,0.38)]">
+                        #{stats.overallRank}
+                      </span>
+                      <span className="text-[#F59E0B] text-xs" aria-hidden="true">★</span>
+                    </div>
+                    <p className="mt-1 font-mono text-[9.5px] font-bold text-[#92400E]/90 tabular-nums whitespace-nowrap group-hover:underline">
+                      M #{stats.monthlyRank} · Y #{stats.yearlyRank} · F #{stats.overallRank}
+                    </p>
+                  </button>
+
+                  {/* Lần đọc gần nhất */}
+                  <button
+                    type="button"
+                    onClick={() => setStatDetailModal('lastRead')}
+                    aria-label="Xem thông tin chi tiết Lần đọc gần nhất"
+                    className="group relative rounded-[20px] bg-gradient-to-b from-[#F5F1FF] to-[#EAE2FF] hover:from-[#EDE6FF] hover:to-[#DFD3FF] border-2 border-[#D2C2FA] hover:border-[#A78BFA] px-3 pt-6 pb-3 text-center flex flex-col items-center justify-center min-w-[98px] sm:min-w-[118px] shadow-[0_4px_12px_rgba(124,58,237,0.1)] hover:shadow-[0_8px_20px_rgba(124,58,237,0.2)] transition-all duration-150 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#7C3AED]"
+                  >
+                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 transition-transform duration-150 group-hover:scale-108">
+                      <PinkCalendarStatTopIcon />
+                    </div>
+                    <p className="text-[11.5px] font-bold text-[#143772] leading-tight">
+                      Lần đọc gần nhất
+                    </p>
+                    <p className="font-display text-base sm:text-[19px] font-extrabold text-[#0B224C] tabular-nums leading-tight mt-0.5">
+                      {lastReadLabel}
+                    </p>
+                    <span className="mt-0.5 text-[10px] font-semibold text-[#6D28D9]/85 group-hover:underline">
+                      Xem chi tiết
+                    </span>
+                  </button>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
-            </button>
-          </section>
+            </section>
+          )}
         </div>
 
-        {/* Full-Bleed Home Reading Map OR Sub-section Workspace */}
+        {/* Home Illustrated Library Hero Banner + Frosted Reading Map OR Sub-section Workspace */}
         {activeView === 'home' ? (
-          <div className="flex-1 w-full">
-            <JourneyMap
-              stats={stats}
-              books={books}
-              seamless
-              onStartCheckIn={isAdminInspect ? undefined : () => handleSelectNav('checkin')}
-            />
+          <div className="relative z-10 flex-1 w-full flex flex-col">
+            {/* Illustrated Library Hero Banner matching reference image */}
+            <section className="relative w-full min-h-[210px] sm:min-h-[245px] lg:min-h-[270px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] -mt-10 pt-10 flex items-center justify-center">
+              <img
+                src={HOME_HERO_LIBRARY_IMG}
+                alt="Hộ Chiếu Đọc Sách — The Reading Passport"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+              />
+              {/* Soft royal-blue central veil so typography pops with razor-sharp contrast */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-[radial-gradient(ellipse_44%_88%_at_50%_46%,rgba(8,52,140,0.82)_0%,rgba(12,72,175,0.45)_58%,transparent_90%)] pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute bottom-0 inset-x-0 h-8 bg-gradient-to-t from-[#6CC4FA] to-transparent pointer-events-none"
+              />
+
+              {/* Centered Embossed Title & Golden Ribbon */}
+              <div className="relative z-10 px-4 py-5 text-center flex flex-col items-center max-w-2xl">
+                <div className="flex items-center justify-center gap-2 sm:gap-3">
+                  <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
+                  <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.7)]">
+                    HỘ CHIẾU ĐỌC SÁCH
+                  </h1>
+                  <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
+                </div>
+
+                {/* Golden Ribbon Banner */}
+                <div className="mt-2 px-6 sm:px-9 py-1 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
+                  <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.14em] text-[#451A03]">
+                    THE READING PASSPORT
+                  </span>
+                </div>
+
+                <p className="mt-2.5 text-xs sm:text-sm lg:text-base font-display font-bold text-white drop-shadow-[0_2px_6px_rgba(4,22,68,0.7)]">
+                  Hành trình khám phá thế giới qua từng trang sách
+                </p>
+
+                <div className="mt-2 px-5 py-1 rounded-full bg-[#0A3A96]/65 backdrop-blur-xs border border-white/60 text-[11px] sm:text-xs font-display font-extrabold text-[#FFE57F] tracking-widest shadow-sm">
+                  Explore &nbsp;·&nbsp; Read &nbsp;·&nbsp; Grow
+                </div>
+              </div>
+            </section>
+
+            {/* Frosted-Frame Reading Map resting above sunlit green meadow */}
+            <div className="relative z-20 px-3 sm:px-5 lg:px-7 pt-2 pb-10 max-w-[1380px] w-full mx-auto">
+              <JourneyMap
+                stats={stats}
+                books={books}
+                seamless
+                onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
+                onOpenMiniGame={() => handleSelectNav('minigame')}
+              />
+            </div>
+
+            {/* Sunlit rolling green meadow horizon at bottom edge matching storybook reference */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none mt-auto relative z-10 w-full h-14 sm:h-16 overflow-hidden -mt-8"
+            >
+              <svg
+                viewBox="0 0 1440 120"
+                preserveAspectRatio="none"
+                className="w-full h-full block"
+              >
+                <defs>
+                  <linearGradient id="meadowBack" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#84CC16" />
+                    <stop offset="100%" stopColor="#16A34A" />
+                  </linearGradient>
+                  <linearGradient id="meadowFront" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#A3E635" />
+                    <stop offset="55%" stopColor="#4ADE80" />
+                    <stop offset="100%" stopColor="#15803D" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M0,78 C240,18 460,26 720,70 C980,114 1210,16 1440,56 L1440,120 L0,120 Z"
+                  fill="url(#meadowBack)"
+                  opacity="0.88"
+                />
+                <path
+                  d="M0,96 C280,52 540,110 860,72 C1120,42 1280,68 1440,48 L1440,120 L0,120 Z"
+                  fill="url(#meadowFront)"
+                />
+              </svg>
+            </div>
           </div>
         ) : (
-          <div className="flex-1 max-w-[1260px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+          <div className="relative z-20 flex-1 max-w-[1260px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
             {activeView === 'passport' && (
               <div className="space-y-4">
                 <JourneyMap
                   stats={stats}
                   books={books}
                   seamless={false}
-                  onStartCheckIn={isAdminInspect ? undefined : () => handleSelectNav('checkin')}
+                  onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
+                  onOpenMiniGame={() => handleSelectNav('minigame')}
                 />
 
-                <section className="bg-white/95 rounded-[24px] border border-[#DCEBFA] shadow-sm p-5 sm:p-6">
+                <section className="bg-white/95 rounded-[24px] border border-[#DCEBFA] shadow-sm p-5 sm:p-6 space-y-5">
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
                       { label: 'Tổng sách xác nhận', value: `${stats.totalBooks} cuốn`, sub: 'Mục tiêu năm: 20 cuốn' },
@@ -791,6 +829,63 @@ export function DashboardView({
                       </div>
                     ))}
                   </div>
+
+                  {/* 4-Stage Collectible Badges Ribbon pinned on Personal Passport */}
+                  <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <p className="font-display text-sm sm:text-base font-extrabold text-[#143772]">
+                        Huy hiệu 4 chặng trên Hộ chiếu ({unlockedStageCount}/4)
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Hoàn thành từng mốc 5, 10, 15, 20 cuốn sách để thắp sáng trọn bộ 4 huy hiệu vàng.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      {STAGE_BADGES.map((badge) => {
+                        const unlocked = stats.totalBooks >= badge.targetBooks;
+                        return (
+                          <button
+                            key={badge.stage}
+                            type="button"
+                            onClick={() => handleSelectNav('achievements')}
+                            title={`${badge.badgeTitle} (${unlocked ? 'Đã đạt' : `Mốc ${badge.targetBooks} cuốn`})`}
+                            className="group flex flex-col items-center gap-1 cursor-pointer"
+                          >
+                            <span
+                              className={`w-12 h-12 rounded-full p-0.5 transition-transform duration-150 group-hover:scale-108 ${
+                                unlocked
+                                  ? 'bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#D97706] shadow-md'
+                                  : 'bg-slate-200'
+                              }`}
+                            >
+                              <img
+                                src={badge.imageUrl}
+                                alt={badge.badgeTitle}
+                                referrerPolicy="no-referrer"
+                                className={`w-full h-full rounded-full object-cover ${
+                                  unlocked ? '' : 'grayscale opacity-40'
+                                }`}
+                              />
+                            </span>
+                            <span
+                              className={`text-[10px] font-display font-bold ${
+                                unlocked ? 'text-[#B45309]' : 'text-slate-400'
+                              }`}
+                            >
+                              {badge.stageLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectNav('achievements')}
+                        className="ml-1 px-3.5 py-2 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        Xem tủ huy hiệu
+                      </button>
+                    </div>
+                  </div>
                 </section>
               </div>
             )}
@@ -798,9 +893,19 @@ export function DashboardView({
           {activeView === 'checkin' && !isAdminInspect && (
             <CheckInForm
               stage={stats.stage}
+              targetBookNumber={targetCheckInBook ?? stats.totalBooks + 1}
               startingQuiz={startingQuiz}
               startError={startError}
               onStartQuiz={onStartQuiz}
+            />
+          )}
+
+          {activeView === 'minigame' && (
+            <MiniGameView
+              citizen={citizen}
+              stats={stats}
+              isAdminInspect={isAdminInspect}
+              onGoToCheckIn={handleOpenCheckInForBook}
             />
           )}
 
@@ -926,68 +1031,14 @@ export function DashboardView({
           )}
 
           {activeView === 'achievements' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-7 bg-white/96 rounded-[24px] border border-[#DCEBFA] shadow-sm p-5 sm:p-6 space-y-4">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-[#143772]">
-                    Huy hiệu 4 chặng hành trình đọc sách
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Hoàn thành từng mốc 5 cuốn sách để mở khóa huy hiệu chính thức trên Hộ chiếu.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {[
-                    { stage: 1, title: 'Chặng 1 · Khám phá thế giới', target: 5, desc: 'Hoàn thành 5 cuốn đầu tiên' },
-                    { stage: 2, title: 'Chặng 2 · Vươn tới tri thức', target: 10, desc: 'Chạm mốc 10 cuốn trong năm học' },
-                    { stage: 3, title: 'Chặng 3 · Lan tỏa cảm hứng', target: 15, desc: 'Chinh phục 15 cuốn sách hay' },
-                    { stage: 4, title: 'Chặng 4 · Chinh phục ước mơ', target: 20, desc: 'Cán đích 20 cuốn & nhận Cúp vàng' },
-                  ].map((badge) => {
-                    const unlocked = stats.totalBooks >= badge.target;
-                    const progress = Math.min(badge.target, stats.totalBooks);
-                    return (
-                      <div
-                        key={badge.stage}
-                        className={`rounded-2xl border p-4 space-y-2 ${
-                          unlocked
-                            ? 'bg-[#FEF9E7] border-[#F6C84C]'
-                            : 'bg-[#F8FBFF] border-[#E2EEFB]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <Trophy
-                            className={`w-5 h-5 ${unlocked ? 'text-[#D97706]' : 'text-slate-400'}`}
-                            aria-hidden="true"
-                          />
-                          <span className="font-mono text-xs font-bold text-[#143772] tabular-nums">
-                            {progress}/{badge.target} cuốn
-                          </span>
-                        </div>
-                        <p className="font-display text-base font-bold text-[#143772]">
-                          {badge.title}
-                        </p>
-                        <p className="text-xs text-slate-600">{badge.desc}</p>
-                        <p
-                          className={`text-xs font-bold ${
-                            unlocked ? 'text-emerald-700' : 'text-slate-500'
-                          }`}
-                        >
-                          {unlocked ? '✓ Đã đạt huy hiệu' : 'Đang chinh phục'}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="lg:col-span-5">
-                <LeaderboardCard
-                  data={leaderboardData}
-                  currentCitizenId={citizen.citizenId}
-                />
-              </div>
-            </div>
+            <AchievementsView
+              citizen={citizen}
+              stats={stats}
+              books={books}
+              leaderboardData={leaderboardData}
+              isAdminInspect={isAdminInspect}
+              onGoToCheckIn={handleOpenCheckInForBook}
+            />
           )}
           </div>
         )}
@@ -1018,6 +1069,296 @@ export function DashboardView({
         onConsumeInitialPrompt={() => setAiInitialPrompt(null)}
         onClose={() => setAiChatOpen(false)}
       />
+
+      {/* Interactive Detail Modal for Sách đã đọc / Thứ hạng / Lần đọc gần nhất */}
+      {statDetailModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thông tin chi tiết thống kê Hộ chiếu"
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setStatDetailModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-[26px] bg-white border-[2.5px] border-white shadow-[0_20px_54px_rgba(7,38,99,0.34)] overflow-hidden max-h-[88vh] flex flex-col"
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#08307E] via-[#0F49AC] to-[#1D4ED8] text-white flex items-center justify-between gap-3">
+              <div>
+                <p className="font-mono text-[11px] font-bold text-[#FFE57F] tracking-wide">
+                  HỘ CHIẾU · {citizen.fullName.toUpperCase()}
+                </p>
+                <h3 className="font-display text-xl font-extrabold leading-tight">
+                  {statDetailModal === 'books'
+                    ? `Sách đã đọc (${stats.totalBooks} cuốn)`
+                    : statDetailModal === 'rank'
+                      ? `Chi tiết Thứ hạng (#${stats.overallRank})`
+                      : 'Chi tiết Lần đọc gần nhất'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatDetailModal(null)}
+                aria-label="Đóng cửa sổ chi tiết"
+                className="p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              {statDetailModal === 'books' && (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3">
+                      <p className="text-[11px] font-semibold text-slate-600">Tổng đã đọc</p>
+                      <p className="font-display text-xl font-extrabold text-[#0B2D73] tabular-nums">
+                        {stats.totalBooks}/20
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-[#FEF9E7] border border-[#FDE68A] p-3">
+                      <p className="text-[11px] font-semibold text-slate-600">Trong tháng</p>
+                      <p className="font-display text-xl font-extrabold text-[#B45309] tabular-nums">
+                        {stats.monthlyBooks} cuốn
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-3">
+                      <p className="text-[11px] font-semibold text-slate-600">Điểm AI TB</p>
+                      <p className="font-display text-xl font-extrabold text-[#047857] tabular-nums">
+                        {stats.avgQuizScore}%
+                      </p>
+                    </div>
+                  </div>
+
+                  {books.length === 0 ? (
+                    <div className="rounded-2xl bg-[#F8FBFF] border border-[#DCEBFA] p-5 text-center space-y-2">
+                      <BookOpen className="w-8 h-8 text-[#60A5FA] mx-auto" aria-hidden="true" />
+                      <p className="text-sm font-bold text-[#0B2D73]">
+                        Bạn chưa check-in cuốn sách nào.
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Hãy chọn 1 cuốn sách hay và hoàn thành thử thách AI để ghi dấu cuốn đầu tiên nhé!
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs font-display font-extrabold text-[#0B2D73]">
+                        Danh sách sách đã xác nhận gần đây:
+                      </p>
+                      <ul className="divide-y divide-slate-100 rounded-2xl border border-[#DCEBFA] bg-[#F8FBFF] px-3.5">
+                        {books.slice(0, 6).map((bk, idx) => (
+                          <li
+                            key={bk.id}
+                            className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#0B224C] truncate">
+                                {idx + 1}. {bk.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {bk.author} · {new Date(bk.completedAt).toLocaleDateString('vi-VN')}
+                              </p>
+                            </div>
+                            <span className="font-mono text-xs font-bold text-[#1D4ED8] tabular-nums shrink-0">
+                              {bk.quizScorePercent}%
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {!isAdminInspect && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStatDetailModal(null);
+                          handleOpenCheckInForBook(stats.totalBooks + 1);
+                        }}
+                        className="px-4 py-2 rounded-full bg-gradient-to-b from-[#FFE985] via-[#FACC15] to-[#F59E0B] text-[#0B224C] text-xs font-display font-extrabold cursor-pointer"
+                      >
+                        Check-in cuốn #{stats.totalBooks + 1}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatDetailModal(null);
+                        handleSelectNav('history');
+                      }}
+                      className="px-4 py-2 rounded-full bg-[#1D4ED8] hover:bg-[#153A75] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Xem toàn bộ Lịch sử
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {statDetailModal === 'rank' && (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3">
+                      <p className="text-[11px] font-semibold text-slate-600">Hạng Tháng (M)</p>
+                      <p className="font-display text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
+                        #{stats.monthlyRank}
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 tabular-nums">
+                        {stats.monthlyBooks} cuốn
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-3">
+                      <p className="text-[11px] font-semibold text-slate-600">Hạng Năm (Y)</p>
+                      <p className="font-display text-2xl font-extrabold text-[#D97706] tabular-nums">
+                        #{stats.yearlyRank}
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 tabular-nums">
+                        {stats.yearlyBooks} cuốn
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-gradient-to-b from-[#FFF3A8] to-[#FDE08B] border-2 border-[#F59E0B] p-3">
+                      <p className="text-[11px] font-extrabold text-[#78350F]">Toàn bộ (F)</p>
+                      <p className="font-display text-2xl font-extrabold text-[#B45309] tabular-nums">
+                        #{stats.overallRank}
+                      </p>
+                      <p className="text-[10.5px] text-[#92400E] font-semibold tabular-nums">
+                        {stats.totalBooks} cuốn
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <p className="text-xs font-display font-extrabold text-[#0B2D73]">
+                      Top 5 Reader FSC (Tích lũy toàn bộ):
+                    </p>
+                    <ol className="divide-y divide-slate-100 rounded-2xl border border-[#DCEBFA] bg-[#F8FBFF] px-3.5">
+                      {leaderboardData.allTime.entries.map((entry) => {
+                        const isMe =
+                          entry.citizenId.toUpperCase() === citizen.citizenId.toUpperCase();
+                        return (
+                          <li
+                            key={entry.citizenId}
+                            className={`py-2.5 flex items-center justify-between gap-2 text-xs ${
+                              isMe ? 'font-extrabold text-[#1D4ED8]' : 'text-slate-700'
+                            }`}
+                          >
+                            <span className="truncate">
+                              <strong className="font-mono mr-2">#{entry.rank}</strong>
+                              {entry.fullName} (Lớp {entry.className})
+                              {isMe ? ' · Bạn' : ''}
+                            </span>
+                            <span className="font-mono font-bold tabular-nums shrink-0">
+                              {entry.bookCount} cuốn
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatDetailModal(null);
+                        handleSelectNav('achievements');
+                      }}
+                      className="px-4 py-2 rounded-full bg-[#1D4ED8] hover:bg-[#153A75] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Mở Thành tích &amp; Huy hiệu
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {statDetailModal === 'lastRead' && (
+                <>
+                  {books.length === 0 ? (
+                    <div className="rounded-2xl bg-[#F8FBFF] border border-[#DCEBFA] p-5 text-center space-y-2.5">
+                      <Calendar className="w-8 h-8 text-[#7C3AED] mx-auto" aria-hidden="true" />
+                      <p className="text-sm font-bold text-[#0B2D73]">
+                        Chưa ghi nhận lần đọc gần nhất
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Khi em hoàn thành cuốn sách đầu tiên, ngày giờ và thông tin cuốn sách sẽ xuất hiện ngay tại đây.
+                      </p>
+                      {!isAdminInspect && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatDetailModal(null);
+                            handleOpenCheckInForBook(1);
+                          }}
+                          className="mt-1 px-4 py-2 rounded-full bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Check-in cuốn #1 ngay
+                        </button>
+                      )}
+                    </div>
+                  ) : (() => {
+                    const latest = books[0];
+                    const mood = getMoodById(latest.moodId);
+                    const avgRating = (
+                      (latest.contentRating + latest.engagingRating + latest.valueRating) /
+                      3
+                    ).toFixed(1);
+                    const daysText =
+                      stats.daysSinceLastRead === 0
+                        ? 'Hôm nay'
+                        : stats.daysSinceLastRead === 1
+                          ? 'Hôm qua'
+                          : `${stats.daysSinceLastRead} ngày trước`;
+                    return (
+                      <div className="space-y-3.5">
+                        <div className="rounded-2xl bg-gradient-to-br from-[#F5F1FF] via-white to-[#EFF6FF] border border-[#D2C2FA] p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono font-bold text-[#6D28D9]">
+                              {new Date(latest.completedAt).toLocaleDateString('vi-VN')} · {daysText}
+                            </span>
+                            <span className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                              AI {latest.quizScorePercent}% · {avgRating}/5 ★
+                            </span>
+                          </div>
+                          <h4 className="font-display text-lg font-extrabold text-[#0B224C]">
+                            {latest.title}
+                          </h4>
+                          <p className="text-xs text-slate-600">
+                            Tác giả: <strong className="text-slate-800">{latest.author}</strong> · Cảm xúc:{' '}
+                            <strong className="text-slate-800">{mood.label}</strong>
+                          </p>
+                          {latest.favoriteQuote && (
+                            <p className="text-xs italic text-slate-700 pt-1">
+                              “{latest.favoriteQuote}”
+                            </p>
+                          )}
+                          <p className="text-xs text-slate-700 leading-relaxed pt-1 border-t border-slate-100">
+                            {latest.reflection}
+                          </p>
+                        </div>
+
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStatDetailModal(null);
+                              handleSelectNav('history');
+                            }}
+                            className="px-4 py-2 rounded-full bg-[#1D4ED8] hover:bg-[#153A75] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Xem toàn bộ Lịch sử đọc
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

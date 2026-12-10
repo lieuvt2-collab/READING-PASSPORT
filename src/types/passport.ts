@@ -137,7 +137,12 @@ export interface GeneratedPuzzle {
   bookThemeTag: string;
   secretKeyword: string;
   keywordHint: string;
+  keywordExplanation: string;
+  illustrationEmoji: string;
+  illustrationCaption: string;
   pieces: PuzzlePiece[];
+  cached?: boolean;
+  fallbackUsed?: boolean;
 }
 
 export interface AiEvaluationResult {

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +10,6 @@ import {
   ExternalLink,
   FileText,
   Heart,
-  Image as ImageIcon,
   Library,
   MessageSquareHeart,
   Plus,
@@ -18,8 +17,6 @@ import {
   Search,
   Sparkles,
   Star,
-  Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -47,10 +44,6 @@ import {
   getBookFileBlob,
   getFileExtensionBadge,
   getUploadedBooks,
-  importCatalogBooksFromPdf,
-  removeUploadedBook,
-  uploadBookToLibrary,
-  type ExtractedPdfBookInput,
   type UploadedBookMeta,
 } from '../data/bookFileStorage';
 
@@ -253,26 +246,17 @@ export function BookWorldView({
     textContent?: string;
   } | null>(null);
 
-  // Upload PDF book / PDF catalog modal state
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadMode, setUploadMode] = useState<'single-pdf' | 'catalog-pdf'>('single-pdf');
-  const [uploadShelfId, setUploadShelfId] = useState<BookShelfId>('thieu-nhi');
-  const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadAuthor, setUploadAuthor] = useState('');
-  const [uploadPublisher, setUploadPublisher] = useState('');
-  const [uploadYear, setUploadYear] = useState(String(new Date().getFullYear()));
-  const [uploadPages, setUploadPages] = useState('');
-  const [uploadGenre, setUploadGenre] = useState('');
-  const [uploadDesc, setUploadDesc] = useState('');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [catalogPdfFile, setCatalogPdfFile] = useState<File | null>(null);
-  const [uploadCoverPreview, setUploadCoverPreview] = useState<string | undefined>(undefined);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const bookFileInputRef = useRef<HTMLInputElement>(null);
-  const coverFileInputRef = useRef<HTMLInputElement>(null);
-  const catalogPdfInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const syncBooks = () => setUploadedBooks(getUploadedBooks());
+    window.addEventListener('hcds-library-updated', syncBooks);
+    window.addEventListener('storage', syncBooks);
+    return () => {
+      window.removeEventListener('hcds-library-updated', syncBooks);
+      window.removeEventListener('storage', syncBooks);
+    };
+  }, []);
 
   // READ - SHARE - INSPIRE composer state
   const [postFilter, setPostFilter] = useState<'all' | InspirePostCategory>('all');
@@ -309,166 +293,6 @@ export function BookWorldView({
   const handleToggleFavorite = (bookId: string) => {
     const next = toggleFavoriteBook(citizen.citizenId, bookId);
     setFavoriteIds(next);
-  };
-
-  const openUploadForShelf = (shelfId?: BookShelfId) => {
-    setUploadShelfId(shelfId && shelfId !== 'read-share-inspire' ? shelfId : 'thieu-nhi');
-    setUploadError(null);
-    setUploadOpen(true);
-  };
-
-  const handlePickBookFile = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadError(null);
-    if (file.size > 50 * 1024 * 1024) {
-      setUploadError('Tệp sách quá lớn (tối đa 50MB). Vui lòng chọn tệp gọn hơn nhé!');
-      return;
-    }
-    setUploadFile(file);
-    if (!uploadTitle.trim()) {
-      const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-      setUploadTitle(cleanName);
-    }
-  };
-
-  const handlePickCoverImage = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Ảnh bìa phải là tệp hình ảnh (.jpg, .png, .webp).');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setUploadError('Ảnh bìa nên nhỏ hơn 2MB để hiển thị nhanh.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setUploadCoverPreview(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSubmitUpload = async (e: FormEvent) => {
-    e.preventDefault();
-    setUploadError(null);
-    if (!uploadFile) {
-      setUploadError('Vui lòng chọn tệp sách PDF để tải lên.');
-      return;
-    }
-    if (!uploadTitle.trim()) {
-      setUploadError('Vui lòng nhập tên cuốn sách.');
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const next = await uploadBookToLibrary({
-        file: uploadFile,
-        shelfId: uploadShelfId,
-        title: uploadTitle,
-        author: uploadAuthor,
-        publisher: uploadPublisher,
-        year: uploadYear,
-        pages: uploadPages,
-        genre: uploadGenre,
-        shortDesc: uploadDesc,
-        coverImageUrl: uploadCoverPreview,
-        uploadedBy: `${citizen.fullName} (Lớp ${citizen.className})`,
-      });
-      setUploadedBooks(next);
-      setUploadOpen(false);
-      setUploadTitle('');
-      setUploadAuthor('');
-      setUploadPublisher('');
-      setUploadPages('');
-      setUploadGenre('');
-      setUploadDesc('');
-      setUploadFile(null);
-      setUploadCoverPreview(undefined);
-      if (bookFileInputRef.current) bookFileInputRef.current.value = '';
-      if (coverFileInputRef.current) coverFileInputRef.current.value = '';
-      flashNotice('Đã tải tệp sách PDF lên Thư viện Book World thành công!');
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Không thể tải tệp sách lên lúc này.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const handlePickCatalogPdf = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadError(null);
-    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setUploadError('Vui lòng chọn đúng tệp định dạng PDF (.pdf).');
-      return;
-    }
-    if (file.size > 18 * 1024 * 1024) {
-      setUploadError('Tệp PDF danh mục quá lớn (tối đa 18MB để AI đọc tự động).');
-      return;
-    }
-    setCatalogPdfFile(file);
-  };
-
-  const handleImportPdfCatalog = async () => {
-    setUploadError(null);
-    if (!catalogPdfFile) {
-      setUploadError('Vui lòng chọn tệp PDF danh mục sách trước nhé!');
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const pdfBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () =>
-          typeof reader.result === 'string'
-            ? resolve(reader.result)
-            : reject(new Error('Không thể đọc tệp PDF.'));
-        reader.onerror = () => reject(new Error('Không thể đọc tệp PDF từ máy.'));
-        reader.readAsDataURL(catalogPdfFile);
-      });
-
-      const shelfName =
-        BOOK_SHELVES.find((s) => s.id === uploadShelfId)?.title ?? 'Thư viện sách';
-      const resp = await fetch('/api/ai/parse-book-catalog-pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pdfBase64,
-          fileName: catalogPdfFile.name,
-          shelfTitle: shelfName,
-        }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !Array.isArray(data.books)) {
-        throw new Error(
-          typeof data.error === 'string'
-            ? data.error
-            : 'Chưa thể trích xuất danh sách sách từ tệp PDF này.'
-        );
-      }
-
-      const res = await importCatalogBooksFromPdf({
-        file: catalogPdfFile,
-        shelfId: uploadShelfId,
-        extractedBooks: data.books as ExtractedPdfBookInput[],
-        uploadedBy: `${citizen.fullName} (Lớp ${citizen.className})`,
-      });
-      setUploadedBooks(res.books);
-      setCatalogPdfFile(null);
-      if (catalogPdfInputRef.current) catalogPdfInputRef.current.value = '';
-      setUploadOpen(false);
-      flashNotice(`AI đã đọc PDF và thêm thành công ${res.added} đầu sách vào ${shelfName}!`);
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Không thể xử lý tệp PDF danh mục.');
-    } finally {
-      setUploading(false);
-    }
   };
 
   const handleOpenUploadedFile = async (book: UploadedBookMeta, mode: 'read' | 'download') => {
@@ -514,13 +338,6 @@ export function BookWorldView({
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
     flashNotice(`Đang tải xuống "${book.fileName}" để mở trên thiết bị của bạn.`);
-  };
-
-  const handleDeleteUploaded = async (bookId: string) => {
-    const next = await removeUploadedBook(bookId);
-    setUploadedBooks(next);
-    if (detailBook?.id === bookId) setDetailBook(null);
-    flashNotice('Đã gỡ tệp sách tải lên khỏi thư viện.');
   };
 
   const handlePublishInspire = (e: FormEvent) => {
@@ -686,8 +503,8 @@ export function BookWorldView({
                 </div>
               </div>
 
-              {/* Right Interactive Search + Upload File Action */}
-              <div className="w-full lg:w-[340px] space-y-2.5 shrink-0">
+              {/* Right Interactive Search */}
+              <div className="w-full lg:w-[340px] space-y-2 shrink-0">
                 <div className="relative">
                   <Search
                     className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"
@@ -698,17 +515,12 @@ export function BookWorldView({
                     value={globalSearch}
                     onChange={(e) => setGlobalSearch(e.target.value)}
                     placeholder="Tìm nhanh tên sách, tác giả, thể loại..."
-                    className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white/96 text-slate-900 text-sm placeholder:text-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#FDE047]"
+                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white/96 text-slate-900 text-sm placeholder:text-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#FDE047]"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openUploadForShelf()}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#FFE575] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(250,204,21,0.38)] transition-all cursor-pointer"
-                >
-                  <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Tải file sách PDF lên thư viện</span>
-                </button>
+                <p className="text-[11.5px] text-sky-100/85 text-right">
+                  Kho sách số được cập nhật trực tiếp từ thư viện nhà trường
+                </p>
               </div>
             </div>
           </section>
@@ -731,7 +543,7 @@ export function BookWorldView({
 
               {globalSearchMatches.length === 0 ? (
                 <p className="text-sm text-slate-500 py-4">
-                  Chưa tìm thấy đầu sách khớp từ khóa. Bạn có thể tải thêm file sách mới lên thư viện bằng nút ở trên!
+                  Chưa tìm thấy đầu sách khớp từ khóa. Hãy thử tìm bằng tên tác giả hoặc khám phá từng tủ sách bên dưới nhé!
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -797,7 +609,7 @@ export function BookWorldView({
                   6 Tủ Sách Kỳ Diệu Trong Book World
                 </h3>
                 <p className="text-xs sm:text-sm text-[#174074]/85 font-medium">
-                  Chọn một tủ sách chủ đề để khám phá kho đầu sách, tải file sách lên hoặc chia sẻ cảm nhận cùng bạn bè.
+                  Chọn một tủ sách chủ đề để khám phá kho đầu sách, đọc trực tuyến hoặc chia sẻ cảm nhận cùng bạn bè.
                 </p>
               </div>
             </div>
@@ -981,16 +793,8 @@ export function BookWorldView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => openUploadForShelf(activeShelf.id)}
-                    className="px-4 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-[#FFE575] to-[#F59E0B] hover:brightness-105 text-[#2B1700] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4" aria-hidden="true" />
-                    <span>Tải file sách PDF vào tủ này</span>
-                  </button>
-                  <span className="text-xs font-mono text-white/85 tabular-nums">
-                    {booksInActiveShelf.length} đầu sách trong tủ
+                  <span className="text-xs font-mono text-white/90 tabular-nums">
+                    {booksInActiveShelf.length} đầu sách trong tủ · Chế độ đọc thư viện
                   </span>
                 </div>
               </div>
@@ -1244,14 +1048,6 @@ export function BookWorldView({
                       <span>{composerOpen ? 'Đóng khung viết bài' : 'Viết bài chia sẻ cảm hứng'}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openUploadForShelf('read-share-inspire')}
-                    className="px-4 py-2 min-h-[42px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4" aria-hidden="true" />
-                    <span>Tải file sách chia sẻ</span>
-                  </button>
                 </div>
               </div>
 
@@ -1615,35 +1411,23 @@ export function BookWorldView({
                     )}
                   </div>
 
-                  {isUploadedBook(detailBook) && (
+                  {isUploadedBook(detailBook) && detailBook.hasAttachedFile !== false && detailBook.fileName && (
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
-                      {detailBook.hasAttachedFile !== false && detailBook.fileName && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleOpenUploadedFile(detailBook, 'read')}
-                            className="px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <BookOpen className="w-4 h-4" aria-hidden="true" />
-                            <span>Mở đọc tệp sách</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleOpenUploadedFile(detailBook, 'download')}
-                            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Download className="w-4 h-4" aria-hidden="true" />
-                            <span>Tải xuống</span>
-                          </button>
-                        </>
-                      )}
                       <button
                         type="button"
-                        onClick={() => void handleDeleteUploaded(detailBook.id)}
-                        className="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        onClick={() => void handleOpenUploadedFile(detailBook, 'read')}
+                        className="px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Gỡ khỏi tủ</span>
+                        <BookOpen className="w-4 h-4" aria-hidden="true" />
+                        <span>Mở đọc tệp sách</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenUploadedFile(detailBook, 'download')}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" aria-hidden="true" />
+                        <span>Tải xuống</span>
                       </button>
                     </div>
                   )}
@@ -1675,330 +1459,6 @@ export function BookWorldView({
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ==================== UPLOAD BOOK FILE MODAL ==================== */}
-      {uploadOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Tải file sách lên Thư viện Book World"
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
-        >
-          <form
-            onSubmit={handleSubmitUpload}
-            className="bg-white w-full max-w-xl max-h-[92vh] rounded-[24px] border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
-          >
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Upload className="w-5 h-5 text-[#1D4ED8]" aria-hidden="true" />
-                <h3 className="font-display text-lg font-extrabold text-[#0B224C]">
-                  Tải file sách PDF vào Thư viện Book World
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setUploadOpen(false)}
-                aria-label="Đóng cửa sổ tải sách"
-                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-              {/* Mode switcher: Single PDF book vs Multi-book PDF catalog */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadMode('single-pdf');
-                    setUploadError(null);
-                  }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    uploadMode === 'single-pdf'
-                      ? 'bg-white text-[#1D4ED8] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Tải 1 cuốn sách PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadMode('catalog-pdf');
-                    setUploadError(null);
-                  }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    uploadMode === 'catalog-pdf'
-                      ? 'bg-white text-[#1D4ED8] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Tải PDF Danh mục (tự tách sách)
-                </button>
-              </div>
-
-              {uploadError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 font-semibold"
-                >
-                  {uploadError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Chọn Tủ sách đích *
-                </label>
-                <select
-                  value={uploadShelfId}
-                  onChange={(e) => setUploadShelfId(e.target.value as BookShelfId)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-                >
-                  {BOOK_SHELVES.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {uploadMode === 'catalog-pdf' ? (
-                <div className="rounded-2xl border-2 border-dashed border-[#93C5FD] bg-[#F4FAFF] p-5 text-center space-y-3">
-                  <input
-                    ref={catalogPdfInputRef}
-                    type="file"
-                    accept=".pdf,application/pdf"
-                    onChange={handlePickCatalogPdf}
-                    className="hidden"
-                  />
-                  <FileText className="w-9 h-9 text-[#1D4ED8] mx-auto" aria-hidden="true" />
-                  {catalogPdfFile ? (
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-[#0F2F6B] break-all">
-                        {catalogPdfFile.name}
-                      </p>
-                      <p className="text-xs text-slate-500 font-mono">
-                        PDF · {formatFileSize(catalogPdfFile.size)}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-[#0F2F6B]">
-                        Tải tệp PDF Danh mục sách (nhiều đầu sách)
-                      </p>
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        AI sẽ tự động đọc tệp PDF (tối đa 18MB), tách đầy đủ từng đầu sách kèm <strong>Tên sách, Tác giả, Nhà xuất bản, Năm XB, Số trang, Tóm tắt</strong> và giữ file PDF để mở đọc trực tiếp.
-                      </p>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => catalogPdfInputRef.current?.click()}
-                    className="px-4 py-2 rounded-xl bg-white border border-[#1D4ED8] text-[#1D4ED8] hover:bg-blue-50 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{catalogPdfFile ? 'Chọn tệp PDF khác' : 'Chọn file PDF danh mục'}</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {/* Single PDF Book picker box */}
-                  <div className="rounded-2xl border-2 border-dashed border-[#93C5FD] bg-[#F4FAFF] p-4 text-center space-y-2">
-                    <input
-                      ref={bookFileInputRef}
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      onChange={handlePickBookFile}
-                      className="hidden"
-                    />
-                    <FileText className="w-8 h-8 text-[#1D4ED8] mx-auto" aria-hidden="true" />
-                    {uploadFile ? (
-                      <div className="space-y-1">
-                        <p className="text-sm font-bold text-[#0F2F6B] break-all">{uploadFile.name}</p>
-                        <p className="text-xs text-slate-500 font-mono">
-                          {getFileExtensionBadge(uploadFile.name)} · {formatFileSize(uploadFile.size)}
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-600">
-                        Chọn tệp sách định dạng <strong>PDF (.pdf)</strong> (tối đa 50MB) để học sinh mở đọc trực tiếp trong tủ sách
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => bookFileInputRef.current?.click()}
-                      className="px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#153A75] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{uploadFile ? 'Chọn file PDF khác' : 'Chọn file sách PDF từ máy'}</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Tên sách *
-                      </label>
-                      <input
-                        type="text"
-                        required={uploadMode === 'single-pdf'}
-                        value={uploadTitle}
-                        onChange={(e) => setUploadTitle(e.target.value)}
-                        placeholder="Nhập tên cuốn sách..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Tác giả
-                      </label>
-                      <input
-                        type="text"
-                        value={uploadAuthor}
-                        onChange={(e) => setUploadAuthor(e.target.value)}
-                        placeholder="Nhập tên tác giả..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Nhà xuất bản
-                      </label>
-                      <input
-                        type="text"
-                        value={uploadPublisher}
-                        onChange={(e) => setUploadPublisher(e.target.value)}
-                        placeholder="VD: NXB Kim Đồng"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Năm xuất bản
-                      </label>
-                      <input
-                        type="text"
-                        value={uploadYear}
-                        onChange={(e) => setUploadYear(e.target.value)}
-                        placeholder="2025"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Số trang
-                      </label>
-                      <input
-                        type="text"
-                        value={uploadPages}
-                        onChange={(e) => setUploadPages(e.target.value)}
-                        placeholder="VD: 192"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Thể loại
-                    </label>
-                    <input
-                      type="text"
-                      value={uploadGenre}
-                      onChange={(e) => setUploadGenre(e.target.value)}
-                      placeholder="Ví dụ: Truyện thiếu nhi, Lịch sử, Khoa học..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Tóm tắt / Giới thiệu
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={uploadDesc}
-                      onChange={(e) => setUploadDesc(e.target.value)}
-                      placeholder="Giới thiệu đôi nét về nội dung cuốn sách..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-
-                  {/* Optional cover image */}
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {uploadCoverPreview ? (
-                        <img
-                          src={uploadCoverPreview}
-                          alt="Xem trước bìa sách"
-                          className="w-9 h-12 rounded object-cover border border-slate-200 shrink-0"
-                        />
-                      ) : (
-                        <ImageIcon className="w-5 h-5 text-slate-400 shrink-0" aria-hidden="true" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-700">Ảnh bìa sách thực tế (tùy chọn)</p>
-                        <p className="text-[11px] text-slate-500">
-                          Nếu để trống, hệ thống sẽ tạo bìa cứng 3D theo màu tủ sách.
-                        </p>
-                      </div>
-                    </div>
-                    <input
-                      ref={coverFileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePickCoverImage}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => coverFileInputRef.current?.click()}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 whitespace-nowrap cursor-pointer"
-                    >
-                      Chọn ảnh bìa
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setUploadOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                Hủy
-              </button>
-              {uploadMode === 'catalog-pdf' ? (
-                <button
-                  type="button"
-                  disabled={uploading || !catalogPdfFile}
-                  onClick={() => void handleImportPdfCatalog()}
-                  className="px-5 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#153A75] disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                  <span>{uploading ? 'AI đang đọc & tách sách PDF...' : 'Quét PDF & thêm vào tủ'}</span>
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={uploading}
-                  className="px-5 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#153A75] disabled:opacity-60 text-white text-xs sm:text-sm font-bold cursor-pointer"
-                >
-                  {uploading ? 'Đang lưu tệp PDF...' : 'Lưu PDF vào Tủ sách'}
-                </button>
-              )}
-            </div>
-          </form>
         </div>
       )}
 

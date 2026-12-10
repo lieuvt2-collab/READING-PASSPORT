@@ -4,9 +4,12 @@ import {
   ArrowRight,
   Check,
   Eye,
+  EyeOff,
   FileSpreadsheet,
+  KeyRound,
   Library,
   Link2,
+  Lock,
   Mail,
   Plus,
   RefreshCw,
@@ -23,6 +26,7 @@ import type { LibraryLinks } from '../types/passport';
 import {
   addSchoolRosterStudent,
   buildCsvReport,
+  changeAdminPassword,
   clearAdminSession,
   computeCitizenStats,
   deleteCitizenAccount,
@@ -36,7 +40,8 @@ import {
   getSchoolRoster,
   getViewerEmails,
   getYearWindow,
-  loginAdminByEmail,
+  hasAdminPassword,
+  loginAdminWithPassword,
   removeSchoolRosterStudent,
   saveAdminEmails,
   saveLibraryLinks,
@@ -103,20 +108,37 @@ export function AdminModal({
   const [adminBookTitle, setAdminBookTitle] = useState('');
   const [adminBookAuthor, setAdminBookAuthor] = useState('');
   const [adminBookPublisher, setAdminBookPublisher] = useState('');
+  const [adminBookYear, setAdminBookYear] = useState(String(new Date().getFullYear()));
+  const [adminBookPages, setAdminBookPages] = useState('');
+  const [adminBookGenre, setAdminBookGenre] = useState('');
+  const [adminBookDesc, setAdminBookDesc] = useState('');
+  const [adminBookCover, setAdminBookCover] = useState<string | undefined>(undefined);
   const [adminBookFile, setAdminBookFile] = useState<File | null>(null);
   const [adminUploadBusy, setAdminUploadBusy] = useState(false);
   const [adminUploadMsg, setAdminUploadMsg] = useState<string | null>(null);
   const [adminUploadErr, setAdminUploadErr] = useState<string | null>(null);
   const adminBookFileRef = useRef<HTMLInputElement>(null);
+  const adminBookCoverRef = useRef<HTMLInputElement>(null);
   const adminPdfCatalogRef = useRef<HTMLInputElement>(null);
 
-  // Admin email login & first-email claim state
+  // Admin email + password login & first-email claim state
   const [sessionEmail, setSessionEmail] = useState<string | null>(() => getAdminSessionEmail());
   const [primaryAdminEmail, setPrimaryAdminEmail] = useState<string | null>(() =>
     getPrimaryAdminEmail()
   );
   const [loginEmailInput, setLoginEmailInput] = useState('');
+  const [loginPasswordInput, setLoginPasswordInput] = useState('');
+  const [loginConfirmPassword, setLoginConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+
+  // Change Password inline drawer state
+  const [showChangePw, setShowChangePw] = useState(false);
+  const [curPwInput, setCurPwInput] = useState('');
+  const [newPwInput, setNewPwInput] = useState('');
+  const [confirmNewPwInput, setConfirmNewPwInput] = useState('');
+  const [changePwErr, setChangePwErr] = useState<string | null>(null);
 
   // Role management forms
   const [adminEmailInput, setAdminEmailInput] = useState('');
@@ -149,20 +171,43 @@ export function AdminModal({
   const isAuthenticated = isSessionAdmin || isSessionViewer;
   const activeRole: 'admin' | 'viewer' = isSessionAdmin ? 'admin' : 'viewer';
 
-  const handleAdminEmailLogin = (e: FormEvent) => {
+  const normalizedTypedEmail = loginEmailInput.trim().toLowerCase();
+  const isFirstAdminSetup = !primaryAdminEmail && adminEmails.length === 0;
+  const isTypedAuthorizedWithoutPassword =
+    !isFirstAdminSetup &&
+    Boolean(normalizedTypedEmail) &&
+    (normalizedTypedEmail === primaryAdminEmail ||
+      adminEmails.includes(normalizedTypedEmail) ||
+      viewerEmails.includes(normalizedTypedEmail)) &&
+    !hasAdminPassword(normalizedTypedEmail);
+  const needsPasswordCreation = isFirstAdminSetup || isTypedAuthorizedWithoutPassword;
+
+  const handleAdminEmailLogin = async (e: FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setLoginBusy(true);
     try {
-      const result = loginAdminByEmail(loginEmailInput);
+      const result = await loginAdminWithPassword(
+        loginEmailInput,
+        loginPasswordInput,
+        needsPasswordCreation ? loginConfirmPassword : undefined
+      );
       setSessionEmail(result.email);
       setPrimaryAdminEmail(getPrimaryAdminEmail());
       setAdminEmails(getAdminEmails());
       setViewerEmails(getViewerEmails());
       setLoginEmailInput('');
+      setLoginPasswordInput('');
+      setLoginConfirmPassword('');
+      setShowPassword(false);
       setTab('stats');
       if (result.isFirstClaim) {
         setActionBanner(
-          `Đã lưu "${result.email}" làm Email Quản trị gốc (đăng nhập đầu tiên)!`
+          `Đã lưu "${result.email}" làm Email Quản trị viên gốc kèm mật khẩu bảo vệ!`
+        );
+      } else if (result.passwordCreated) {
+        setActionBanner(
+          `Đã tạo mật khẩu và đăng nhập thành công (${result.email}).`
         );
       } else {
         setActionBanner(
@@ -173,14 +218,35 @@ export function AdminModal({
       }
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Không thể đăng nhập trang quản trị.');
+    } finally {
+      setLoginBusy(false);
     }
   };
 
   const handleAdminLogout = () => {
     clearAdminSession();
     setSessionEmail(null);
+    setLoginPasswordInput('');
+    setLoginConfirmPassword('');
+    setShowChangePw(false);
     setLoginError(null);
     setActionBanner(null);
+  };
+
+  const handleSubmitChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!sessionEmail) return;
+    setChangePwErr(null);
+    try {
+      await changeAdminPassword(sessionEmail, curPwInput, newPwInput, confirmNewPwInput);
+      setCurPwInput('');
+      setNewPwInput('');
+      setConfirmNewPwInput('');
+      setShowChangePw(false);
+      flashBanner('Đã cập nhật mật khẩu Quản trị viên thành công!');
+    } catch (err) {
+      setChangePwErr(err instanceof Error ? err.message : 'Không thể đổi mật khẩu.');
+    }
   };
 
   const monthWin = getMonthWindow();
@@ -351,6 +417,24 @@ export function AdminModal({
     window.setTimeout(() => setLibSavedMsg(null), 3500);
   };
 
+  const handleAdminPickCover = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setAdminUploadErr('Ảnh bìa phải là tệp hình ảnh (.jpg, .png, .webp).');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setAdminUploadErr('Ảnh bìa nên nhỏ hơn 2MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setAdminBookCover(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleAdminUploadBook = async (e: FormEvent) => {
     e.preventDefault();
     setAdminUploadErr(null);
@@ -371,16 +455,25 @@ export function AdminModal({
         title: adminBookTitle,
         author: adminBookAuthor,
         publisher: adminBookPublisher,
-        genre: 'Tài liệu PDF',
-        shortDesc: '',
+        year: adminBookYear,
+        pages: adminBookPages,
+        genre: adminBookGenre || 'Tài liệu PDF',
+        shortDesc: adminBookDesc,
+        coverImageUrl: adminBookCover,
         uploadedBy: `Admin (${sessionEmail || 'Quản trị viên'})`,
       });
       setUploadedLibraryBooks(next);
+      window.dispatchEvent(new Event('hcds-library-updated'));
       setAdminBookTitle('');
       setAdminBookAuthor('');
       setAdminBookPublisher('');
+      setAdminBookPages('');
+      setAdminBookGenre('');
+      setAdminBookDesc('');
+      setAdminBookCover(undefined);
       setAdminBookFile(null);
       if (adminBookFileRef.current) adminBookFileRef.current.value = '';
+      if (adminBookCoverRef.current) adminBookCoverRef.current.value = '';
       setAdminUploadMsg('Đã tải tệp sách PDF lên Thư viện Book World thành công!');
     } catch (err) {
       setAdminUploadErr(err instanceof Error ? err.message : 'Không thể tải tệp sách PDF.');
@@ -434,6 +527,7 @@ export function AdminModal({
         uploadedBy: `Admin (${sessionEmail || 'Quản trị viên'})`,
       });
       setUploadedLibraryBooks(res.books);
+      window.dispatchEvent(new Event('hcds-library-updated'));
       setAdminUploadMsg(`AI đã đọc PDF và thêm ${res.added} đầu sách vào ${shelfTitle}!`);
     } catch (err) {
       setAdminUploadErr(err instanceof Error ? err.message : 'Không thể xử lý tệp PDF danh mục.');
@@ -446,6 +540,7 @@ export function AdminModal({
   const handleAdminRemoveUploadedBook = async (bookId: string) => {
     const next = await removeUploadedBook(bookId);
     setUploadedLibraryBooks(next);
+    window.dispatchEvent(new Event('hcds-library-updated'));
     flashBanner('Đã gỡ đầu sách tải lên khỏi Thư viện Book World.');
   };
 
@@ -531,32 +626,40 @@ export function AdminModal({
           <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-8 sm:py-10 flex items-center justify-center bg-[#F8FAFC]">
             <form
               onSubmit={handleAdminEmailLogin}
-              className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-7 space-y-5"
+              className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-7 space-y-4"
             >
               <div className="space-y-1.5 text-center">
                 <div className="w-12 h-12 rounded-2xl bg-[#EEF4FF] border border-[#D4E3FA] text-[#1D3E8A] flex items-center justify-center mx-auto">
-                  <Mail className="w-6 h-6" aria-hidden="true" />
+                  <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-xl font-extrabold text-[#0F244D]">
-                  {primaryAdminEmail
-                    ? 'Đăng nhập Trang Quản Trị'
-                    : 'Thiết lập Email Quản Trị Đầu Tiên'}
+                  {isFirstAdminSetup
+                    ? 'Thiết lập Tài khoản Quản Trị Đầu Tiên'
+                    : isTypedAuthorizedWithoutPassword
+                      ? 'Thiết lập Mật khẩu Quản Trị'
+                      : 'Đăng nhập Trang Quản Trị'}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  {primaryAdminEmail
-                    ? 'Nhập email quản trị viên hoặc người xem đã được phân quyền để mở bảng điều khiển.'
-                    : 'Email đầu tiên đăng nhập vào trang quản trị sẽ tự động được lưu làm Admin gốc của hệ thống.'}
+                  {isFirstAdminSetup
+                    ? 'Email đầu tiên đăng nhập vào trang quản trị sẽ tự động trở thành Email Quản trị viên gốc cùng mật khẩu bạn thiết lập.'
+                    : 'Nhập email quản trị viên và mật khẩu để truy cập bảng điều khiển quản trị.'}
                 </p>
               </div>
 
-              {!primaryAdminEmail ? (
+              {isFirstAdminSetup ? (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-[#143772] leading-relaxed">
-                  <strong>Lưu ý lần đầu:</strong> Sau khi lưu email đầu tiên, chỉ email này và các tài khoản được bạn phân quyền mới có thể đăng nhập Trang Quản Trị.
+                  <strong>Mail đầu tiên là Quản trị viên:</strong> Sau khi tạo tài khoản gốc, chỉ email này và các tài khoản được bạn phân quyền mới có thể đăng nhập bằng mật khẩu.
                 </div>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                  Email Admin gốc đã lưu:{' '}
+                  Email Quản trị viên gốc:{' '}
                   <strong className="font-mono text-[#0F244D]">{primaryAdminEmail}</strong>
+                </div>
+              )}
+
+              {isTypedAuthorizedWithoutPassword && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
+                  Tài khoản <strong>{normalizedTypedEmail}</strong> chưa thiết lập mật khẩu. Hãy tạo mật khẩu mới (từ 6 ký tự) bên dưới để đăng nhập.
                 </div>
               )}
 
@@ -574,24 +677,81 @@ export function AdminModal({
                 <label htmlFor="admin-login-email" className="block text-xs font-bold text-slate-700">
                   Email quản trị viên
                 </label>
-                <input
-                  id="admin-login-email"
-                  type="email"
-                  required
-                  autoFocus
-                  value={loginEmailInput}
-                  onChange={(e) => setLoginEmailInput(e.target.value)}
-                  placeholder="Ví dụ: giaovien@fptschools.edu.vn"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
-                />
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <input
+                    id="admin-login-email"
+                    type="email"
+                    required
+                    autoFocus
+                    value={loginEmailInput}
+                    onChange={(e) => setLoginEmailInput(e.target.value)}
+                    placeholder="Ví dụ: giaovien@fptschools.edu.vn"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                  />
+                </div>
               </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="admin-login-password" className="block text-xs font-bold text-slate-700">
+                  {needsPasswordCreation ? 'Tạo mật khẩu quản trị (tối thiểu 6 ký tự)' : 'Mật khẩu'}
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <input
+                    id="admin-login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={loginPasswordInput}
+                    onChange={(e) => setLoginPasswordInput(e.target.value)}
+                    placeholder={needsPasswordCreation ? 'Nhập mật khẩu mới...' : 'Nhập mật khẩu quản trị...'}
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {needsPasswordCreation && (
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-login-confirm" className="block text-xs font-bold text-slate-700">
+                    Xác nhận mật khẩu
+                  </label>
+                  <input
+                    id="admin-login-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={loginConfirmPassword}
+                    onChange={(e) => setLoginConfirmPassword(e.target.value)}
+                    placeholder="Nhập lại mật khẩu để xác nhận..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#1D3E8A] hover:bg-[#152F6E] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                disabled={loginBusy}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#1D3E8A] hover:bg-[#152F6E] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>
-                  {primaryAdminEmail ? 'Đăng nhập Quản trị' : 'Lưu làm Admin gốc & Đăng nhập'}
+                  {isFirstAdminSetup
+                    ? 'Lưu Admin gốc & Đăng nhập'
+                    : isTypedAuthorizedWithoutPassword
+                      ? 'Lưu mật khẩu & Đăng nhập'
+                      : 'Đăng nhập Quản trị'}
                 </span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -668,12 +828,81 @@ export function AdminModal({
 
               <button
                 type="button"
+                onClick={() => {
+                  setShowChangePw((s) => !s);
+                  setChangePwErr(null);
+                }}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                <span>Đổi mật khẩu</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleAdminLogout}
                 className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition-colors cursor-pointer"
               >
                 Đăng xuất
               </button>
             </div>
+
+            {showChangePw && (
+              <form
+                onSubmit={handleSubmitChangePassword}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+              >
+                <p className="text-xs font-bold text-[#0F244D]">
+                  Đổi mật khẩu đăng nhập cho {sessionEmail}
+                </p>
+                {changePwErr && (
+                  <p className="text-xs text-rose-700 font-semibold">{changePwErr}</p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="password"
+                    required
+                    value={curPwInput}
+                    onChange={(e) => setCurPwInput(e.target.value)}
+                    placeholder="Mật khẩu hiện tại"
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPwInput}
+                    onChange={(e) => setNewPwInput(e.target.value)}
+                    placeholder="Mật khẩu mới (≥ 6 ký tự)"
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmNewPwInput}
+                    onChange={(e) => setConfirmNewPwInput(e.target.value)}
+                    placeholder="Xác nhận mật khẩu mới"
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Lưu mật khẩu mới
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowChangePw(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 text-xs font-semibold cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              </form>
+            )}
 
             {actionBanner && (
               <div
@@ -1135,6 +1364,38 @@ export function AdminModal({
                     />
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={adminBookGenre}
+                      onChange={(e) => setAdminBookGenre(e.target.value)}
+                      placeholder="Thể loại (VD: Truyện thiếu nhi, Lịch sử)"
+                      className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={adminBookYear}
+                      onChange={(e) => setAdminBookYear(e.target.value)}
+                      placeholder="Năm xuất bản (VD: 2025)"
+                      className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={adminBookPages}
+                      onChange={(e) => setAdminBookPages(e.target.value)}
+                      placeholder="Số trang (VD: 160)"
+                      className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={adminBookDesc}
+                    onChange={(e) => setAdminBookDesc(e.target.value)}
+                    placeholder="Tóm tắt ngắn nội dung cuốn sách để hiển thị cho học sinh..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+
                   <div className="flex flex-wrap items-center gap-2.5">
                     <input
                       ref={adminBookFileRef}
@@ -1161,12 +1422,35 @@ export function AdminModal({
                           : 'Chọn file sách PDF (.pdf)'}
                       </span>
                     </button>
+
+                    <input
+                      ref={adminBookCoverRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAdminPickCover}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => adminBookCoverRef.current?.click()}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {adminBookCover && (
+                        <img
+                          src={adminBookCover}
+                          alt="Xem trước ảnh bìa"
+                          className="w-4 h-5 object-cover rounded-xs"
+                        />
+                      )}
+                      <span>{adminBookCover ? 'Đổi ảnh bìa' : 'Ảnh bìa (tùy chọn)'}</span>
+                    </button>
+
                     <button
                       type="submit"
                       disabled={adminUploadBusy}
                       className="px-4 py-2 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                     >
-                      {adminUploadBusy ? 'Đang xử lý PDF...' : 'Tải PDF lên Book World'}
+                      {adminUploadBusy ? 'Đang xử lý PDF...' : 'Đẩy PDF lên Book World'}
                     </button>
                   </div>
 
@@ -1176,26 +1460,32 @@ export function AdminModal({
 
                 {uploadedLibraryBooks.length > 0 && (
                   <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                    {uploadedLibraryBooks.map((b) => (
-                      <div key={b.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-900 truncate">{b.title}</p>
-                          <p className="text-slate-500 truncate">
-                            {b.author}
-                            {b.publisher ? ` · ${b.publisher}` : ''}
-                            {b.fileName ? ` · ${getFileExtensionBadge(b.fileName)} (${formatFileSize(b.fileSize)})` : ' · Danh mục CSV'}
-                          </p>
+                    {uploadedLibraryBooks.map((b) => {
+                      const shelfLabel =
+                        BOOK_SHELVES.find((s) => s.id === b.shelfIds[0])?.shortTitle ?? 'Book World';
+                      return (
+                        <div key={b.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">{b.title}</p>
+                            <p className="text-slate-500 truncate">
+                              <span className="font-semibold text-[#1D3E8A]">{shelfLabel}</span>
+                              <span aria-hidden="true"> · </span>
+                              {b.author}
+                              {b.publisher ? ` · ${b.publisher}` : ''}
+                              {b.fileName ? ` · ${getFileExtensionBadge(b.fileName)} (${formatFileSize(b.fileSize)})` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleAdminRemoveUploadedBook(b.id)}
+                            aria-label={`Gỡ sách ${b.title}`}
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleAdminRemoveUploadedBook(b.id)}
-                          aria-label={`Gỡ sách ${b.title}`}
-                          className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -55,7 +55,7 @@ export function getStageForBookCount(count: number): PassportStageInfo {
   if (safe < 5) {
     return {
       stage: 1,
-      label: 'Chặng 1 · Khám phá thế giới',
+      label: 'Chặng 1',
       difficultyName: 'Dễ · Khởi hành',
       passThresholdPercent: 50,
       rangeText: '1–5 cuốn',
@@ -64,7 +64,7 @@ export function getStageForBookCount(count: number): PassportStageInfo {
   if (safe < 10) {
     return {
       stage: 2,
-      label: 'Chặng 2 · Vươn tới tri thức',
+      label: 'Chặng 2',
       difficultyName: 'Trung bình · Khám phá',
       passThresholdPercent: 60,
       rangeText: '6–10 cuốn',
@@ -73,7 +73,7 @@ export function getStageForBookCount(count: number): PassportStageInfo {
   if (safe < 15) {
     return {
       stage: 3,
-      label: 'Chặng 3 · Lan tỏa cảm hứng',
+      label: 'Chặng 3',
       difficultyName: 'Khá · Chinh phục',
       passThresholdPercent: 70,
       rangeText: '11–15 cuốn',
@@ -81,7 +81,7 @@ export function getStageForBookCount(count: number): PassportStageInfo {
   }
   return {
     stage: 4,
-    label: 'Chặng 4 · Chinh phục ước mơ',
+    label: 'Chặng 4',
     difficultyName: 'Nâng cao · Sứ giả đọc sách',
     passThresholdPercent: 75,
     rangeText: '16–20+ cuốn',
@@ -586,8 +586,60 @@ export function getMonthWindow(now = new Date()): { start: Date; end: Date; labe
 
 const STORAGE_KEY_ADMIN_EMAILS = 'hcds_admin_emails_v4';
 const STORAGE_KEY_PRIMARY_ADMIN = 'hcds_primary_admin_email_v4';
-const STORAGE_KEY_ADMIN_SESSION = 'hcds_admin_session_email_v4';
+const STORAGE_KEY_LEGACY_ADMIN_SESSION = 'hcds_admin_session_email_v4';
+const STORAGE_KEY_ADMIN_SESSION = 'hcds_admin_session_email_v5';
+const STORAGE_KEY_ADMIN_PASSWORDS = 'hcds_admin_pw_hashes_v5';
 const STORAGE_KEY_VIEWER_EMAILS = 'hcds_viewer_emails_v4';
+
+interface StoredPasswordRecord {
+  salt: string;
+  hash: string;
+}
+
+function getStoredPasswordMap(): Record<string, StoredPasswordRecord> {
+  return readStorage<Record<string, StoredPasswordRecord>>(STORAGE_KEY_ADMIN_PASSWORDS, () => ({}));
+}
+
+function saveStoredPasswordMap(map: Record<string, StoredPasswordRecord>): void {
+  writeStorage(STORAGE_KEY_ADMIN_PASSWORDS, map);
+}
+
+function generateSalt(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPasswordWithSalt(password: string, salt: string): Promise<string> {
+  const input = `${salt}:${password}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback deterministic digest if Web Crypto Subtle is unavailable
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function hasAdminPassword(rawEmail: string): boolean {
+  const email = rawEmail.trim().toLowerCase();
+  if (!email) return false;
+  const map = getStoredPasswordMap();
+  return Boolean(map[email]?.hash);
+}
 
 export function getPrimaryAdminEmail(): string | null {
   try {
@@ -600,8 +652,17 @@ export function getPrimaryAdminEmail(): string | null {
 
 export function getAdminSessionEmail(): string | null {
   try {
-    const val = window.localStorage.getItem(STORAGE_KEY_ADMIN_SESSION);
-    return val ? val.trim().toLowerCase() : null;
+    // Clear legacy non-password localStorage session if present
+    window.localStorage.removeItem(STORAGE_KEY_LEGACY_ADMIN_SESSION);
+    const val = window.sessionStorage.getItem(STORAGE_KEY_ADMIN_SESSION);
+    const email = val ? val.trim().toLowerCase() : null;
+    if (!email) return null;
+    // Session is only valid if account has a configured password
+    if (!hasAdminPassword(email)) {
+      window.sessionStorage.removeItem(STORAGE_KEY_ADMIN_SESSION);
+      return null;
+    }
+    return email;
   } catch {
     return null;
   }
@@ -609,7 +670,8 @@ export function getAdminSessionEmail(): string | null {
 
 export function clearAdminSession(): void {
   try {
-    window.localStorage.removeItem(STORAGE_KEY_ADMIN_SESSION);
+    window.sessionStorage.removeItem(STORAGE_KEY_ADMIN_SESSION);
+    window.localStorage.removeItem(STORAGE_KEY_LEGACY_ADMIN_SESSION);
   } catch {
     // ignore
   }
@@ -646,52 +708,127 @@ export function saveViewerEmails(emails: string[]): string[] {
   return cleaned;
 }
 
+export async function loginAdminWithPassword(
+  rawEmail: string,
+  rawPassword: string,
+  confirmPassword?: string
+): Promise<{
+  email: string;
+  role: 'admin' | 'viewer';
+  isFirstClaim: boolean;
+  passwordCreated: boolean;
+}> {
+  const email = rawEmail.trim().toLowerCase();
+  const password = rawPassword;
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Vui lòng nhập địa chỉ email hợp lệ (ví dụ: giaovien@fpt.edu.vn).');
+  }
+  if (!password || password.length < 6) {
+    throw new Error('Mật khẩu quản trị phải có tối thiểu 6 ký tự.');
+  }
+
+  const primary = getPrimaryAdminEmail();
+  const admins = getAdminEmails();
+  const viewers = getViewerEmails();
+  const pwMap = getStoredPasswordMap();
+
+  // Case 1: First email ever to log into Admin becomes the permanent Primary Admin
+  if (!primary && admins.length === 0) {
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      throw new Error('Mật khẩu xác nhận chưa khớp. Vui lòng kiểm tra lại.');
+    }
+    const salt = generateSalt();
+    const hash = await hashPasswordWithSalt(password, salt);
+    pwMap[email] = { salt, hash };
+    saveStoredPasswordMap(pwMap);
+    try {
+      window.localStorage.setItem(STORAGE_KEY_PRIMARY_ADMIN, email);
+      window.sessionStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
+    } catch {
+      // ignore
+    }
+    writeStorage(STORAGE_KEY_ADMIN_EMAILS, [email]);
+    return { email, role: 'admin', isFirstClaim: true, passwordCreated: true };
+  }
+
+  // Determine authorization role
+  const isAdmin = email === primary || admins.includes(email);
+  const isViewer = !isAdmin && viewers.includes(email);
+  if (!isAdmin && !isViewer) {
+    throw new Error(
+      `Email "${email}" chưa được phân quyền vào Trang Quản Trị. Email Quản trị gốc là "${primary ?? admins[0]}".`
+    );
+  }
+  const role: 'admin' | 'viewer' = isAdmin ? 'admin' : 'viewer';
+
+  // Case 2: Authorized account setting its initial password (newly invited or upgraded)
+  const existingRecord = pwMap[email];
+  if (!existingRecord?.hash) {
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      throw new Error('Mật khẩu xác nhận chưa khớp. Vui lòng nhập lại.');
+    }
+    const salt = generateSalt();
+    const hash = await hashPasswordWithSalt(password, salt);
+    pwMap[email] = { salt, hash };
+    saveStoredPasswordMap(pwMap);
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
+    } catch {
+      // ignore
+    }
+    return { email, role, isFirstClaim: false, passwordCreated: true };
+  }
+
+  // Case 3: Verify existing password hash
+  const computed = await hashPasswordWithSalt(password, existingRecord.salt);
+  if (computed !== existingRecord.hash) {
+    throw new Error('Mật khẩu quản trị chưa chính xác. Vui lòng kiểm tra và thử lại.');
+  }
+
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
+  } catch {
+    // ignore
+  }
+  return { email, role, isFirstClaim: false, passwordCreated: false };
+}
+
+export async function changeAdminPassword(
+  rawEmail: string,
+  currentPassword: string,
+  newPassword: string,
+  confirmNewPassword: string
+): Promise<void> {
+  const email = rawEmail.trim().toLowerCase();
+  const pwMap = getStoredPasswordMap();
+  const existing = pwMap[email];
+  if (!existing?.hash) {
+    throw new Error('Không tìm thấy thông tin mật khẩu của tài khoản này.');
+  }
+  const currentHash = await hashPasswordWithSalt(currentPassword, existing.salt);
+  if (currentHash !== existing.hash) {
+    throw new Error('Mật khẩu hiện tại chưa chính xác.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+  }
+  if (newPassword !== confirmNewPassword) {
+    throw new Error('Mật khẩu mới và xác nhận mật khẩu chưa khớp.');
+  }
+  const salt = generateSalt();
+  const hash = await hashPasswordWithSalt(newPassword, salt);
+  pwMap[email] = { salt, hash };
+  saveStoredPasswordMap(pwMap);
+}
+
 export function loginAdminByEmail(rawEmail: string): {
   email: string;
   role: 'admin' | 'viewer';
   isFirstClaim: boolean;
 } {
-  const email = rawEmail.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error('Vui lòng nhập địa chỉ email hợp lệ (ví dụ: giaovien@fpt.edu.vn).');
-  }
-
-  const primary = getPrimaryAdminEmail();
-  const admins = getAdminEmails();
-
-  // First email ever to log into Admin becomes the permanent Primary Admin
-  if (!primary && admins.length === 0) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY_PRIMARY_ADMIN, email);
-      window.localStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
-    } catch {
-      // ignore
-    }
-    writeStorage(STORAGE_KEY_ADMIN_EMAILS, [email]);
-    return { email, role: 'admin', isFirstClaim: true };
-  }
-
-  if (email === primary || admins.includes(email)) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
-    } catch {
-      // ignore
-    }
-    return { email, role: 'admin', isFirstClaim: false };
-  }
-
-  const viewers = getViewerEmails();
-  if (viewers.includes(email)) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY_ADMIN_SESSION, email);
-    } catch {
-      // ignore
-    }
-    return { email, role: 'viewer', isFirstClaim: false };
-  }
-
   throw new Error(
-    `Email "${email}" chưa được phân quyền vào Trang Quản Trị. Hệ thống đã lưu email Admin gốc (${primary ?? admins[0]}). Vui lòng đăng nhập bằng email đã cấp quyền.`
+    `Tài khoản "${rawEmail}" cần đăng nhập bằng Email và Mật khẩu để truy cập Trang Quản Trị.`
   );
 }
 

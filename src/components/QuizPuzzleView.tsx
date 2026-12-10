@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,35 +15,74 @@ import {
   CheckCircle2,
   Clock,
   KeyRound,
-  Loader2,
   Lock,
+  RotateCcw,
   Sparkles,
   Volume2,
   VolumeX,
   XCircle,
 } from 'lucide-react';
 import type {
-  AiEvaluationResult,
   CheckInDraft,
   CitizenProfile,
   GeneratedPuzzle,
   PassportStageInfo,
 } from '../types/passport';
 
+const SKY_CANOPY_IMG = '/src/assets/images/sky_canopy_backdrop_1796869421279.jpg';
+
+// 4 distinct opaque book covers for the 4 puzzle pieces (zero visibility of hidden artwork underneath)
+const PIECE_BOOK_COVERS = [
+  {
+    src: '/src/assets/images/shelf_bac_ho_1796872978615.jpg',
+    fallbackGradient: 'from-[#1E3A8A] via-[#1D4ED8] to-[#0F2960]',
+    ribbonBg: 'from-[#FFE57F] to-[#F59E0B] text-[#3B1702]',
+    spineColor: 'bg-[#0B1E47]',
+    label: 'Cuốn sách bí ẩn #1',
+  },
+  {
+    src: '/src/assets/images/shelf_to_quoc_1796872978745.jpg',
+    fallbackGradient: 'from-[#991B1B] via-[#DC2626] to-[#7F1D1D]',
+    ribbonBg: 'from-[#FFE57F] to-[#F59E0B] text-[#3B1702]',
+    spineColor: 'bg-[#5B1111]',
+    label: 'Cuốn sách bí ẩn #2',
+  },
+  {
+    src: '/src/assets/images/shelf_thieu_nhi_1796872979979.jpg',
+    fallbackGradient: 'from-[#065F46] via-[#059669] to-[#064E3B]',
+    ribbonBg: 'from-[#FFE57F] to-[#F59E0B] text-[#3B1702]',
+    spineColor: 'bg-[#043629]',
+    label: 'Cuốn sách bí ẩn #3',
+  },
+  {
+    src: '/src/assets/images/shelf_kinh_dien_1796872981730.jpg',
+    fallbackGradient: 'from-[#5B21B6] via-[#7C3AED] to-[#3B0764]',
+    ribbonBg: 'from-[#FFE57F] to-[#F59E0B] text-[#3B1702]',
+    spineColor: 'bg-[#290647]',
+    label: 'Cuốn sách bí ẩn #4',
+  },
+];
+
 interface QuizPuzzleViewProps {
   citizen: CitizenProfile;
   stage: PassportStageInfo;
   draft: CheckInDraft;
   puzzle: GeneratedPuzzle;
-  onSavePassedBook: (evaluation: AiEvaluationResult, keywordSolved: boolean) => void;
-  onCancelToDashboard: () => void;
+  onAutoRecordVictory: (result: {
+    scorePercent: number;
+    keywordSolved: boolean;
+    feedbackTitle: string;
+    encouragement: string;
+    stampTitle: string;
+  }) => void;
+  onCancelToDashboard: (toastMessage?: string) => void;
 }
 
 type PieceStatus = 'unopened' | 'active' | 'correct' | 'wrong' | 'timeout';
 
 const SECONDS_PER_PIECE = 30;
 
-function normalizeVietnameseForCompare(raw: string): string {
+function stripVietnameseAccents(raw: string): string {
   return raw
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -49,38 +97,82 @@ export function QuizPuzzleView({
   stage,
   draft,
   puzzle,
-  onSavePassedBook,
+  onAutoRecordVictory,
   onCancelToDashboard,
 }: QuizPuzzleViewProps) {
+  const secretWords = useMemo(() => {
+    const words = puzzle.secretKeyword.trim().split(/\s+/).filter(Boolean);
+    return words.length > 0 ? words : ['TRI', 'THỨC'];
+  }, [puzzle.secretKeyword]);
+
+  const expectedNormalized = useMemo(
+    () => stripVietnameseAccents(puzzle.secretKeyword),
+    [puzzle.secretKeyword]
+  );
+
+  const totalLetters = expectedNormalized.length;
+
+  // Map word -> flat character indices for direct letter-box typing
+  const wordCharSlots = useMemo(() => {
+    let cursor = 0;
+    return secretWords.map((word) => {
+      const cleanLetters = stripVietnameseAccents(word).split('');
+      const displayLetters = word.replace(/[^a-zA-ZÀ-ỹ0-9]/g, '').split('');
+      return cleanLetters.map((plainChar, idx) => {
+        const flatIndex = cursor++;
+        return {
+          flatIndex,
+          plainChar,
+          displayChar: displayLetters[idx] ?? plainChar,
+        };
+      });
+    });
+  }, [secretWords]);
+
   const [pieceStatus, setPieceStatus] = useState<Record<number, PieceStatus>>(() => {
     const map: Record<number, PieceStatus> = {};
     for (const p of puzzle.pieces) map[p.id] = 'unopened';
     return map;
   });
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
+
   const [activePieceId, setActivePieceId] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(SECONDS_PER_PIECE);
   const [muted, setMuted] = useState(false);
+  const [canopyFailed, setCanopyFailed] = useState(false);
+  const [coverFailed, setCoverFailed] = useState<Record<number, boolean>>({});
+
   const [lastFeedback, setLastFeedback] = useState<{
     correct: boolean;
     message: string;
   } | null>(null);
 
-  const [keywordInput, setKeywordInput] = useState('');
+  // Direct letter-box keyword inputs (Vietnamese no-accent)
+  const [letterInputs, setLetterInputs] = useState<string[]>(() =>
+    Array.from({ length: totalLetters }, () => '')
+  );
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [keywordWrongAttempts, setKeywordWrongAttempts] = useState(0);
   const [keywordSolved, setKeywordSolved] = useState(false);
-  const [keywordMessage, setKeywordMessage] = useState<string | null>(null);
+  const [keywordFeedback, setKeywordFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
 
-  const [evaluating, setEvaluating] = useState(false);
-  const [evaluation, setEvaluation] = useState<AiEvaluationResult | null>(null);
-  const [evalError, setEvalError] = useState<string | null>(null);
-
+  const victoryRecordedRef = useRef(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // Reset letter slots if puzzle prop changes
+  useEffect(() => {
+    setLetterInputs(Array.from({ length: totalLetters }, () => ''));
+  }, [totalLetters, puzzle.secretKeyword]);
 
   const playTone = useCallback(
     (type: 'correct' | 'wrong' | 'victory') => {
       if (muted) return;
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
         const ctx = audioCtxRef.current;
@@ -99,19 +191,20 @@ export function QuizPuzzleView({
           osc.stop(now + 0.26);
         } else if (type === 'wrong') {
           osc.frequency.setValueAtTime(240, now);
-          osc.frequency.exponentialRampToValueAtTime(170, now + 0.18);
+          osc.frequency.exponentialRampToValueAtTime(165, now + 0.18);
           gain.gain.setValueAtTime(0.08, now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
           osc.start(now);
           osc.stop(now + 0.25);
         } else {
           osc.frequency.setValueAtTime(523.25, now);
-          osc.frequency.setValueAtTime(659.25, now + 0.1);
-          osc.frequency.setValueAtTime(783.99, now + 0.2);
+          osc.frequency.setValueAtTime(659.25, now + 0.11);
+          osc.frequency.setValueAtTime(783.99, now + 0.22);
+          osc.frequency.setValueAtTime(1046.5, now + 0.33);
           gain.gain.setValueAtTime(0.09, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
           osc.start(now);
-          osc.stop(now + 0.46);
+          osc.stop(now + 0.56);
         }
       } catch {
         // Audio optional
@@ -120,14 +213,14 @@ export function QuizPuzzleView({
     [muted]
   );
 
-  // Countdown timer for active puzzle piece
+  // Strict 30s countdown timer for the single active piece
   useEffect(() => {
-    if (activePieceId === null) return;
+    if (activePieceId === null || keywordSolved) return;
     if (secondsLeft <= 0) {
       setPieceStatus((prev) => ({ ...prev, [activePieceId]: 'timeout' }));
       setLastFeedback({
         correct: false,
-        message: 'Hết 30 giây! Mảnh ghép này đã khóa, em hãy chọn mảnh ghép tiếp theo nhé.',
+        message: 'Hết 30 giây! Mảnh ghép đã khóa màu xám. Em có thể chọn mảnh ghép khác.',
       });
       playTone('wrong');
       setActivePieceId(null);
@@ -138,26 +231,31 @@ export function QuizPuzzleView({
       setSecondsLeft((s) => s - 1);
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [activePieceId, secondsLeft, playTone]);
+  }, [activePieceId, secondsLeft, keywordSolved, playTone]);
 
+  const totalPieces = puzzle.pieces.length;
   const completedCount = Object.values(pieceStatus).filter(
     (s) => s === 'correct' || s === 'wrong' || s === 'timeout'
   ).length;
   const correctCount = Object.values(pieceStatus).filter((s) => s === 'correct').length;
-  const totalPieces = puzzle.pieces.length;
-  const allFinished = completedCount === totalPieces;
+  const allPiecesFinished = completedCount === totalPieces;
 
-  const basePercent = Math.round((correctCount / Math.max(1, totalPieces)) * 100);
-  const currentScorePercent = Math.min(100, basePercent + (keywordSolved ? 15 : 0));
+  // Exact rule: Defeat when all 4 questions failed AND keyword entered wrong > 2 times (3+ wrong guesses)
+  const isChallengeFailed =
+    !keywordSolved && allPiecesFinished && correctCount === 0 && keywordWrongAttempts > 2;
+
+  // Exact rule: Hint ONLY unlocks when ALL 4 pieces are answered correctly AND keyword wrong >= 2 times
+  const canShowKeywordHint = !keywordSolved && correctCount === totalPieces && keywordWrongAttempts >= 2;
 
   const activePiece =
-    activePieceId !== null
-      ? puzzle.pieces.find((p) => p.id === activePieceId) ?? null
-      : null;
+    activePieceId !== null ? puzzle.pieces.find((p) => p.id === activePieceId) ?? null : null;
 
   const handleOpenPiece = (pieceId: number) => {
+    if (keywordSolved || isChallengeFailed) return;
+    // Strict lock: Only 1 piece at a time until answered or timed out
     if (activePieceId !== null) return;
     if (pieceStatus[pieceId] !== 'unopened') return;
+
     setLastFeedback(null);
     setActivePieceId(pieceId);
     setSecondsLeft(SECONDS_PER_PIECE);
@@ -169,7 +267,6 @@ export function QuizPuzzleView({
     if (!piece || activePieceId !== pieceId) return;
 
     const isCorrect = optionIndex === piece.correctIndex;
-    setSelectedAnswers((prev) => ({ ...prev, [pieceId]: optionIndex }));
     setPieceStatus((prev) => ({
       ...prev,
       [pieceId]: isCorrect ? 'correct' : 'wrong',
@@ -177,475 +274,684 @@ export function QuizPuzzleView({
     setLastFeedback({
       correct: isCorrect,
       message: isCorrect
-        ? `Chính xác! ${piece.explanation}`
-        : `Chưa chính xác. Đáp án đúng là "${piece.options[piece.correctIndex]}". ${piece.explanation}`,
+        ? `Chính xác! Mảnh ghép #${pieceId} đã mở ra một góc bức ảnh bí mật.`
+        : `Chưa chính xác. Mảnh ghép #${pieceId} đã khóa màu xám.`,
     });
     playTone(isCorrect ? 'correct' : 'wrong');
     setActivePieceId(null);
   };
 
+  const handleLetterChange = (flatIdx: number, rawValue: string) => {
+    if (keywordSolved || isChallengeFailed) return;
+    const cleaned = stripVietnameseAccents(rawValue);
+    if (!cleaned) {
+      setLetterInputs((prev) => {
+        const next = [...prev];
+        next[flatIdx] = '';
+        return next;
+      });
+      return;
+    }
+
+    // Handle 1 or multiple typed/IME characters smoothly
+    setLetterInputs((prev) => {
+      const next = [...prev];
+      const chars = cleaned.split('');
+      for (let i = 0; i < chars.length && flatIdx + i < totalLetters; i++) {
+        next[flatIdx + i] = chars[i];
+      }
+      return next;
+    });
+
+    const targetNext = Math.min(totalLetters - 1, flatIdx + cleaned.length);
+    if (flatIdx + cleaned.length < totalLetters) {
+      inputRefs.current[targetNext]?.focus();
+    }
+    setKeywordFeedback(null);
+  };
+
+  const handleLetterKeyDown = (flatIdx: number, e: KeyboardEvent<HTMLInputElement>) => {
+    if (keywordSolved || isChallengeFailed) return;
+    if (e.key === 'Backspace') {
+      if (letterInputs[flatIdx]) {
+        setLetterInputs((prev) => {
+          const next = [...prev];
+          next[flatIdx] = '';
+          return next;
+        });
+      } else if (flatIdx > 0) {
+        setLetterInputs((prev) => {
+          const next = [...prev];
+          next[flatIdx - 1] = '';
+          return next;
+        });
+        inputRefs.current[flatIdx - 1]?.focus();
+      }
+      e.preventDefault();
+    } else if (e.key === 'ArrowLeft' && flatIdx > 0) {
+      e.preventDefault();
+      inputRefs.current[flatIdx - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && flatIdx < totalLetters - 1) {
+      e.preventDefault();
+      inputRefs.current[flatIdx + 1]?.focus();
+    }
+  };
+
+  const handleLetterPaste = (flatIdx: number, e: ClipboardEvent<HTMLInputElement>) => {
+    if (keywordSolved || isChallengeFailed) return;
+    const text = e.clipboardData.getData('text');
+    const cleaned = stripVietnameseAccents(text);
+    if (!cleaned) return;
+    e.preventDefault();
+    setLetterInputs((prev) => {
+      const next = [...prev];
+      for (let i = 0; i < cleaned.length && flatIdx + i < totalLetters; i++) {
+        next[flatIdx + i] = cleaned[i];
+      }
+      return next;
+    });
+    const nextFocus = Math.min(totalLetters - 1, flatIdx + cleaned.length);
+    inputRefs.current[nextFocus]?.focus();
+    setKeywordFeedback(null);
+  };
+
   const handleCheckKeyword = (e: FormEvent) => {
     e.preventDefault();
-    if (keywordSolved || !keywordInput.trim()) return;
-    const expected = normalizeVietnameseForCompare(puzzle.secretKeyword);
-    const actual = normalizeVietnameseForCompare(keywordInput);
+    if (keywordSolved || isChallengeFailed) return;
 
-    if (actual === expected || (actual.length >= 4 && expected.includes(actual) && actual.length >= expected.length * 0.75)) {
-      setKeywordSolved(true);
-      setKeywordMessage(`Tuyệt vời! Từ khóa bí mật chính là "${puzzle.secretKeyword}" (+15% điểm thử thách).`);
-      playTone('victory');
-    } else {
-      setKeywordMessage('Từ khóa chưa khớp. Em hãy mở thêm mảnh ghép để đọc gợi ý kỹ hơn nhé!');
-      playTone('wrong');
-    }
-  };
-
-  const handleFinalizeEvaluation = async () => {
-    setEvaluating(true);
-    setEvalError(null);
-    try {
-      const res = await fetch('/api/quiz/ai-evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: draft.title,
-          author: draft.author,
-          studentName: citizen.fullName,
-          stageLabel: stage.label,
-          passThresholdPercent: stage.passThresholdPercent,
-          scorePercent: currentScorePercent,
-          correctCount,
-          totalCount: totalPieces,
-          keywordSolved,
-          studentReflection: draft.reflection,
-          favoriteQuote: draft.favoriteQuote,
-        }),
+    const entered = stripVietnameseAccents(letterInputs.join(''));
+    if (entered.length < totalLetters) {
+      setKeywordFeedback({
+        type: 'error',
+        text: `Em hãy điền đủ ${totalLetters} chữ cái không dấu vào các ô từ khóa nhé!`,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Hệ thống AI chưa thể chấm bài lúc này.');
+      return;
+    }
+
+    if (entered === expectedNormalized) {
+      setKeywordSolved(true);
+      setActivePieceId(null);
+      setKeywordFeedback({
+        type: 'success',
+        text: `Chính xác! Từ khóa bí mật là "${puzzle.secretKeyword}"!`,
+      });
+      playTone('victory');
+
+      // Auto-record book into Hộ Chiếu Đọc Sách & Top 5 leaderboard immediately (once)
+      if (!victoryRecordedRef.current) {
+        victoryRecordedRef.current = true;
+        const pieceBonus = Math.round((correctCount / Math.max(1, totalPieces)) * 40);
+        const finalScore = Math.min(100, 60 + pieceBonus);
+        onAutoRecordVictory({
+          scorePercent: finalScore,
+          keywordSolved: true,
+          feedbackTitle: `Giải mã xuất sắc từ khóa "${puzzle.secretKeyword}"!`,
+          encouragement:
+            puzzle.keywordExplanation ||
+            `Chúc mừng ${citizen.fullName} đã vượt qua thử thách Giải Mã Cuốn Sách "${draft.title}" và nhận con dấu xác nhận đọc sách!`,
+          stampTitle: 'ĐÃ XÁC NHẬN ĐỌC',
+        });
       }
-      const result = data as AiEvaluationResult;
-      setEvaluation(result);
-      if (result.passed) {
-        playTone('victory');
+    } else {
+      const nextWrong = keywordWrongAttempts + 1;
+      setKeywordWrongAttempts(nextWrong);
+      playTone('wrong');
+      if (allPiecesFinished && correctCount === 0 && nextWrong > 2) {
+        setKeywordFeedback({
+          type: 'error',
+          text: 'Từ khóa chưa chính xác. Em đã vượt quá số lần thử cho lượt này.',
+        });
+      } else if (correctCount === totalPieces && nextWrong >= 2) {
+        setKeywordFeedback({
+          type: 'error',
+          text: `Từ khóa chưa khớp (sai lần ${nextWrong}). Gợi ý từ khóa đặc biệt đã được mở bên dưới!`,
+        });
+      } else {
+        setKeywordFeedback({
+          type: 'error',
+          text: `Từ khóa chưa khớp (sai lần ${nextWrong}). Em hãy thử lại hoặc mở thêm mảnh ghép để xem bức ảnh gợi ý nhé!`,
+        });
       }
-    } catch (err) {
-      setEvalError(err instanceof Error ? err.message : 'Lỗi chấm bài cùng AI.');
-    } finally {
-      setEvaluating(false);
     }
   };
 
-  const secretLength = puzzle.secretKeyword.replace(/\s+/g, '').length;
+  const handleRetryChallenge = () => {
+    const resetMap: Record<number, PieceStatus> = {};
+    for (const p of puzzle.pieces) resetMap[p.id] = 'unopened';
+    setPieceStatus(resetMap);
+    setActivePieceId(null);
+    setSecondsLeft(SECONDS_PER_PIECE);
+    setLastFeedback(null);
+    setLetterInputs(Array.from({ length: totalLetters }, () => ''));
+    setKeywordWrongAttempts(0);
+    setKeywordSolved(false);
+    setKeywordFeedback(null);
+    victoryRecordedRef.current = false;
+  };
+
+  const timerPercent = Math.max(0, Math.min(100, (secondsLeft / SECONDS_PER_PIECE) * 100));
+  const filledCount = letterInputs.filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-[#F4F0E6] flex flex-col">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#FCF9F2]/95 backdrop-blur-xs border-b border-[#DED6C6]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+    <div className="min-h-screen relative overflow-x-hidden bg-gradient-to-b from-[#55BAF9] via-[#8ED4FD] to-[#D4EEFF] flex flex-col">
+      {/* Sunlit overhanging canopy */}
+      {!canopyFailed && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-0 h-[210px] z-0 overflow-hidden [mask-image:linear-gradient(to_bottom,black_45%,transparent_100%)]"
+        >
+          <img
+            src={SKY_CANOPY_IMG}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() => setCanopyFailed(true)}
+            className="w-full h-[300px] object-cover object-top opacity-90"
+          />
+        </div>
+      )}
+
+      {/* Minimal Top Bar */}
+      <header className="sticky top-0 z-30 bg-white/86 backdrop-blur-md border-b border-white/95 shadow-[0_4px_20px_rgba(14,74,132,0.1)]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={onCancelToDashboard}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#1E3A8A] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => onCancelToDashboard()}
+            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] inline-flex items-center gap-2 text-xs sm:text-sm font-display font-extrabold text-[#0F2F6B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>Quay về Hộ chiếu</span>
           </button>
 
-          <p className="hidden sm:block text-xs font-mono text-slate-600 truncate">
-            {stage.label} · Ngưỡng đạt {stage.passThresholdPercent}%
-          </p>
+          <div className="min-w-0 text-center">
+            <h1 className="font-display text-sm sm:text-lg font-extrabold text-[#0B224C] truncate">
+              Giải Mã Cuốn Sách · {draft.title}
+            </h1>
+            <p className="hidden sm:block text-[11px] font-semibold text-slate-600 truncate">
+              {draft.author} · {stage.label}
+            </p>
+          </div>
 
           <button
             type="button"
             onClick={() => setMuted((m) => !m)}
-            aria-label={muted ? 'Bật âm thanh trò chơi' : 'Tắt âm thanh trò chơi'}
-            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-[#D8D0C0] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-bold text-[#0F2F6B] shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
           >
             {muted ? (
-              <VolumeX className="w-4 h-4" aria-hidden="true" />
+              <VolumeX className="w-4 h-4 text-slate-500" aria-hidden="true" />
             ) : (
-              <Volume2 className="w-4 h-4" aria-hidden="true" />
+              <Volume2 className="w-4 h-4 text-[#1D4ED8]" aria-hidden="true" />
             )}
-            <span>{muted ? 'Đang tắt âm' : 'Âm thanh'}</span>
+            <span className="hidden sm:inline">{muted ? 'Tắt âm' : 'Âm thanh'}</span>
           </button>
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Book Banner */}
-        <section className="passport-paper rounded-xl border border-[#D8D0C0] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <p className="font-mono text-xs font-semibold text-[#B78828]">
-              THỬ THÁCH ĐỌC HIỂU CÙNG AI · {puzzle.bookThemeTag.toUpperCase()}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#1E3A8A]">
-              {draft.title}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600">
-              <span>Tác giả: {draft.author}</span>
-              <span aria-hidden="true"> · </span>
-              <span>Học sinh: {citizen.fullName}</span>
-            </p>
-          </div>
+      {/* Focused 2-Element Game Stage: ONLY Secret Image Frame + Keyword Letter Boxes */}
+      <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col justify-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* LEFT: Khung Ảnh Bí Mật (covered 100% by 4 opaque book-cover pieces) */}
+          <section className="lg:col-span-6 rounded-[28px] bg-white/96 backdrop-blur-md border-2 border-white shadow-[0_16px_40px_rgba(12,48,98,0.2)] p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#0B224C]">
+                  Khung Ảnh Bí Mật
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {keywordSolved
+                    ? 'Toàn bộ bức ảnh bí mật đã được mở hoàn toàn!'
+                    : 'Bấm vào từng cuốn sách (1–4) để mở câu hỏi và lật góc ảnh bên dưới.'}
+                </p>
+              </div>
+              <span className="font-mono text-xs font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-1 rounded-lg tabular-nums shrink-0">
+                {correctCount}/{totalPieces} mở
+              </span>
+            </div>
 
-          <div className="sm:text-right shrink-0 space-y-0.5">
-            <p className="text-xs text-slate-500">Điểm thử thách hiện tại</p>
-            <p className="font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums">
-              {currentScorePercent}%
-            </p>
-            <p className="font-mono text-xs text-slate-600 tabular-nums">
-              Đã mở {completedCount}/{totalPieces} mảnh ghép
-            </p>
-          </div>
-        </section>
-
-        {/* Final AI Evaluation Screen */}
-        {evaluation ? (
-          <section className="passport-paper rounded-xl border border-[#D4CBB8] p-6 sm:p-8 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E3DCCD]">
-              <div className="flex items-start gap-4">
+            {/* Secret Artwork Container with 4 100% Opaque Book-Cover Overlay Pieces */}
+            <div className="relative aspect-[4/3] w-full rounded-[22px] overflow-hidden border-[3px] border-[#0F2F6B]/15 shadow-inner bg-gradient-to-br from-[#FFF9E6] via-[#FEF3C7] to-[#DBEAFE] select-none">
+              {/* UNDERNEATH LAYER: Lightweight Artistic Illustrated Card (from illustrationEmoji & illustrationCaption) */}
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#0E3166] via-[#1B4B8A] to-[#0E7490] text-white">
+                {/* Decorative sunburst rays & subtle starry texture */}
                 <div
-                  className={`w-14 h-14 rounded-full flex items-center justify-center shrink-0 ${
-                    evaluation.passed
-                      ? 'bg-emerald-100 text-emerald-800 border-2 border-emerald-600'
-                      : 'bg-amber-100 text-amber-800 border-2 border-amber-600'
-                  }`}
-                >
-                  {evaluation.passed ? (
-                    <Award className="w-7 h-7" aria-hidden="true" />
-                  ) : (
-                    <XCircle className="w-7 h-7" aria-hidden="true" />
-                  )}
-                </div>
-                <div className="space-y-1">
-                  <p
-                    className={`font-mono text-xs font-bold ${
-                      evaluation.passed ? 'text-emerald-800' : 'text-amber-800'
-                    }`}
-                  >
-                    {evaluation.passed ? '✓ ĐẠT CHUẨN HỘ CHIẾU' : '✕ CHƯA ĐẠT NGƯỠNG'} ·{' '}
-                    {evaluation.stampTitle}
-                  </p>
-                  <h2 className="font-display text-2xl font-bold text-[#1E3A8A]">
-                    {evaluation.feedbackTitle}
-                  </h2>
-                </div>
-              </div>
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(254,240,138,0.34),transparent_62%)]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-4 rounded-[18px] border-2 border-[#FDE047]/35 pointer-events-none"
+                />
 
-              <div className="sm:text-right shrink-0">
-                <p className="font-mono text-3xl font-bold text-[#1E3A8A] tabular-nums">
-                  {evaluation.scorePercent}%
-                </p>
-                <p className="font-mono text-xs text-slate-600 tabular-nums">
-                  Yêu cầu tối thiểu {stage.passThresholdPercent}%
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-sm text-slate-800 leading-relaxed">
-              <p>{evaluation.encouragement}</p>
-              <p className="text-xs sm:text-sm text-slate-600">
-                <span className="font-semibold text-[#1E3A8A]">Gợi ý đọc tiếp: </span>
-                {evaluation.readingTip}
-              </p>
-              <p className="text-xs text-slate-500">
-                Từ khóa bí mật của cuốn sách:{' '}
-                <span className="font-mono font-bold text-[#1E3A8A]">{puzzle.secretKeyword}</span>
-              </p>
-            </div>
-
-            <div className="pt-4 border-t border-[#E3DCCD] flex flex-wrap items-center justify-end gap-3">
-              {evaluation.passed ? (
-                <button
-                  type="button"
-                  onClick={() => onSavePassedBook(evaluation, keywordSolved)}
-                  className="min-h-[46px] px-6 py-2.5 rounded-lg bg-[#1E3A8A] text-white text-sm font-semibold hover:bg-[#172E6E] inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  <span>Đóng dấu & Lưu vào Hộ chiếu</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onCancelToDashboard}
-                  className="min-h-[46px] px-6 py-2.5 rounded-lg bg-[#1E3A8A] text-white text-sm font-semibold hover:bg-[#172E6E] inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                  <span>Quay lại đọc kỹ sách hơn</span>
-                </button>
-              )}
-            </div>
-          </section>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 7 cols: 4-Piece Jigsaw Board + Active Question */}
-            <div className="lg:col-span-7 space-y-5">
-              <section className="passport-paper rounded-xl border border-[#D8D0C0] p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-display text-lg font-bold text-[#1E3A8A]">
-                    Bảng 4 mảnh ghép đọc hiểu
-                  </h2>
-                  <span className="text-xs text-slate-600">
-                    30 giây / mỗi mảnh ghép
+                <div className="relative z-10 space-y-3 max-w-sm">
+                  <span className="inline-block font-mono text-[10px] tracking-[0.2em] uppercase text-[#FFE57F] font-bold">
+                    {puzzle.bookThemeTag}
                   </span>
-                </div>
 
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Mỗi lần chỉ được chọn 1 mảnh ghép. Trả lời đúng câu hỏi hoặc hết 30 giây (mảnh ghép khóa màu xám) mới được chọn mảnh ghép tiếp theo.
-                </p>
-
-                <div className="grid grid-cols-2 gap-3">
-                  {puzzle.pieces.map((piece) => {
-                    const status = pieceStatus[piece.id];
-                    const canOpen = status === 'unopened' && activePieceId === null;
-                    return (
-                      <button
-                        key={piece.id}
-                        type="button"
-                        disabled={!canOpen}
-                        onClick={() => handleOpenPiece(piece.id)}
-                        className={`p-4 rounded-xl border text-left transition-all min-h-[108px] flex flex-col justify-between ${
-                          status === 'active'
-                            ? 'bg-[#1E3A8A] text-white border-[#1E3A8A] shadow-sm'
-                            : status === 'correct'
-                              ? 'bg-emerald-50 text-emerald-950 border-emerald-300'
-                              : status === 'wrong'
-                                ? 'bg-rose-50 text-rose-950 border-rose-200'
-                                : status === 'timeout'
-                                  ? 'bg-slate-200/80 text-slate-600 border-slate-300'
-                                  : canOpen
-                                    ? 'bg-white text-slate-900 border-[#CFC6B4] hover:border-[#1E3A8A] hover:bg-blue-50/40 cursor-pointer'
-                                    : 'bg-white/60 text-slate-400 border-[#E3DCCD] cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-bold tabular-nums">
-                            Mảnh #{piece.id}
-                          </span>
-                          {status === 'correct' && (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                          )}
-                          {status === 'wrong' && (
-                            <XCircle className="w-4 h-4 text-rose-600" aria-hidden="true" />
-                          )}
-                          {status === 'timeout' && (
-                            <Lock className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                          )}
-                          {status === 'active' && (
-                            <Clock className="w-4 h-4 text-[#FDE68A]" aria-hidden="true" />
-                          )}
-                        </div>
-
-                        <div className="space-y-0.5">
-                          <p className="text-sm font-semibold leading-snug">
-                            {piece.pieceTitle}
-                          </p>
-                          <p
-                            className={`text-xs ${
-                              status === 'active'
-                                ? 'text-blue-100'
-                                : status === 'correct'
-                                  ? 'text-emerald-700'
-                                  : status === 'wrong'
-                                    ? 'text-rose-700'
-                                    : status === 'timeout'
-                                      ? 'text-slate-600'
-                                      : 'text-slate-500'
-                            }`}
-                          >
-                            {status === 'unopened'
-                              ? canOpen
-                                ? 'Bấm để mở câu hỏi'
-                                : 'Chờ mảnh đang mở'
-                              : status === 'active'
-                                ? `Đang trả lời · Còn ${secondsLeft}s`
-                                : status === 'correct'
-                                  ? 'Hoàn thành chính xác'
-                                  : status === 'wrong'
-                                    ? 'Chưa chính xác'
-                                    : 'Hết giờ · Đã khóa'}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Active Piece Question Card */}
-              {activePiece && (
-                <section className="passport-paper rounded-xl border-2 border-[#1E3A8A] p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="font-mono text-xs font-bold text-[#1E3A8A]">
-                      MẢNH GHÉP #{activePiece.id} · {activePiece.pieceTitle.toUpperCase()}
-                    </p>
+                  {/* Central Illustrated Emblem */}
+                  <div className="mx-auto w-36 h-36 sm:w-44 sm:h-44 rounded-full bg-white/14 backdrop-blur-xs border-2 border-[#FFE57F]/55 shadow-[0_0_45px_rgba(254,240,138,0.35)] flex items-center justify-center">
                     <span
-                      className={`inline-flex items-center gap-1.5 font-mono text-sm font-bold tabular-nums ${
-                        secondsLeft <= 8 ? 'text-rose-600' : 'text-[#1E3A8A]'
-                      }`}
+                      className="text-5xl sm:text-6xl leading-none drop-shadow-[0_6px_12px_rgba(0,0,0,0.35)]"
+                      role="img"
+                      aria-label={puzzle.illustrationCaption}
                     >
-                      <Clock className="w-4 h-4" aria-hidden="true" />
-                      {secondsLeft}s
+                      {puzzle.illustrationEmoji || '📖✨🌟'}
                     </span>
                   </div>
 
-                  <p className="text-base font-semibold text-slate-900 leading-relaxed">
-                    {activePiece.question}
+                  <p className="font-display text-sm sm:text-base font-bold text-white/95 leading-snug drop-shadow-xs px-2">
+                    {puzzle.illustrationCaption}
                   </p>
-
-                  <div className="space-y-2.5">
-                    {activePiece.options.map((opt, idx) => {
-                      const letter = String.fromCharCode(65 + idx);
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => handleChooseOption(activePiece.id, idx)}
-                          className="w-full min-h-[44px] px-4 py-3 rounded-lg border border-[#D4CBB8] bg-white hover:border-[#1E3A8A] hover:bg-blue-50/50 text-left text-sm text-slate-900 flex items-start gap-3 transition-colors cursor-pointer"
-                        >
-                          <span className="font-mono font-bold text-[#1E3A8A] shrink-0">
-                            {letter}.
-                          </span>
-                          <span>{opt}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {/* Immediate answer feedback */}
-              {lastFeedback && !activePiece && (
-                <div
-                  className={`rounded-xl border px-4 py-3.5 text-xs sm:text-sm leading-relaxed ${
-                    lastFeedback.correct
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      : 'bg-amber-50 border-amber-200 text-amber-950'
-                  }`}
-                >
-                  {lastFeedback.message}
                 </div>
-              )}
+              </div>
+
+              {/* TOP LAYER: 2x2 Grid of 4 100% Opaque Book-Cover Puzzle Pieces */}
+              <div className="absolute inset-0 grid grid-cols-2 grid-rows-2">
+                {puzzle.pieces.slice(0, 4).map((piece, idx) => {
+                  const status = pieceStatus[piece.id] ?? 'unopened';
+                  const isRevealed = keywordSolved || status === 'correct';
+                  const isLockedGrey = !keywordSolved && (status === 'wrong' || status === 'timeout');
+                  const isActive = status === 'active';
+                  const canSelect =
+                    !keywordSolved &&
+                    !isChallengeFailed &&
+                    status === 'unopened' &&
+                    activePieceId === null;
+                  const bookCover = PIECE_BOOK_COVERS[idx % PIECE_BOOK_COVERS.length];
+
+                  return (
+                    <button
+                      key={piece.id}
+                      type="button"
+                      disabled={!canSelect}
+                      onClick={() => handleOpenPiece(piece.id)}
+                      aria-label={`Mảnh ghép số ${piece.id}`}
+                      className={`group relative w-full h-full overflow-hidden border border-white/55 transition-all duration-500 ${
+                        isRevealed
+                          ? 'opacity-0 scale-95 pointer-events-none'
+                          : isLockedGrey
+                            ? 'opacity-100 bg-slate-600 cursor-not-allowed'
+                            : isActive
+                              ? 'opacity-100 ring-4 ring-inset ring-[#FDE047] cursor-default'
+                              : canSelect
+                                ? 'opacity-100 cursor-pointer hover:brightness-110'
+                                : 'opacity-100 cursor-not-allowed'
+                      }`}
+                    >
+                      {isLockedGrey ? (
+                        /* Solid opaque grey lock when answered wrong or timed out — hides artwork 100% */
+                        <div className="absolute inset-0 bg-slate-600 flex flex-col items-center justify-center p-3 text-slate-100">
+                          <div className="w-11 h-11 rounded-full bg-slate-700 border-2 border-slate-400/60 flex items-center justify-center mb-1.5 shadow-inner">
+                            <Lock className="w-5 h-5 text-slate-200" aria-hidden="true" />
+                          </div>
+                          <span className="font-mono text-xs font-extrabold tracking-wide">
+                            MẢNH {piece.id} · ĐÃ KHÓA
+                          </span>
+                          <span className="text-[11px] text-slate-300 mt-0.5">
+                            {status === 'timeout' ? 'Hết thời gian 30s' : 'Trả lời chưa đúng'}
+                          </span>
+                        </div>
+                      ) : (
+                        /* 100% Opaque Distinct Book Cover Background (4 different books) */
+                        <div
+                          className={`absolute inset-0 bg-gradient-to-br ${bookCover.fallbackGradient}`}
+                        >
+                          {!coverFailed[idx] && (
+                            <img
+                              src={bookCover.src}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setCoverFailed((prev) => ({ ...prev, [idx]: true }))
+                              }
+                              className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          )}
+
+                          {/* Book spine crease + rich dark protective gradient (100% opaque to underlying image) */}
+                          <div
+                            aria-hidden="true"
+                            className={`absolute inset-y-0 left-0 w-3.5 ${bookCover.spineColor} opacity-90 shadow-[inset_-2px_0_4px_rgba(255,255,255,0.22)]`}
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-gradient-to-t from-slate-950/78 via-slate-950/32 to-slate-950/28"
+                          />
+
+                          {/* Center Golden Medallion Number 1-4 */}
+                          <div className="relative z-10 h-full flex flex-col items-center justify-center p-3 text-center">
+                            <div
+                              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-b ${bookCover.ribbonBg} border-2 border-white shadow-[0_8px_18px_rgba(0,0,0,0.4)] flex items-center justify-center font-display text-2xl sm:text-3xl font-extrabold transition-transform duration-200 ${
+                                canSelect ? 'group-hover:scale-110' : ''
+                              }`}
+                            >
+                              {piece.id}
+                            </div>
+                            <span className="mt-2 px-2.5 py-0.5 rounded-md bg-slate-950/70 text-[11px] font-bold text-white shadow-xs">
+                              {isActive
+                                ? `Đang trả lời (${secondsLeft}s)`
+                                : canSelect
+                                  ? 'Bấm mở câu hỏi'
+                                  : 'Đang chờ lượt'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Right 5 cols: Secret Keyword Bonus + Submit */}
-            <div className="lg:col-span-5 space-y-5">
-              <section className="passport-paper rounded-xl border border-[#D8D0C0] p-5 sm:p-6 space-y-4">
-                <div className="flex items-center gap-2 text-[#1E3A8A]">
-                  <KeyRound className="w-5 h-5 text-[#B78828]" aria-hidden="true" />
-                  <h2 className="font-display text-lg font-bold">
-                    Giải mã từ khóa bí mật
-                  </h2>
-                </div>
-
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Gợi ý ({secretLength} chữ cái): {puzzle.keywordHint}
-                </p>
-
-                <div className="flex flex-wrap gap-1.5 py-1">
-                  {puzzle.secretKeyword.split('').map((ch, i) =>
-                    ch === ' ' ? (
-                      <span key={i} className="w-3" />
-                    ) : (
-                      <span
-                        key={i}
-                        className={`w-7 h-8 rounded border font-mono text-xs font-bold flex items-center justify-center ${
-                          keywordSolved
-                            ? 'bg-[#1E3A8A] text-[#FDE68A] border-[#1E3A8A]'
-                            : 'bg-white text-slate-400 border-[#D4CBB8]'
-                        }`}
-                      >
-                        {keywordSolved ? ch : '?'}
-                      </span>
-                    )
-                  )}
-                </div>
-
-                {!keywordSolved ? (
-                  <form onSubmit={handleCheckKeyword} className="space-y-2.5">
-                    <input
-                      type="text"
-                      value={keywordInput}
-                      onChange={(e) => setKeywordInput(e.target.value)}
-                      placeholder="Nhập từ khóa em đoán được..."
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-[#CFC6B4] bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!keywordInput.trim()}
-                      className="w-full min-h-[42px] px-4 py-2 rounded-lg border border-[#1E3A8A] text-[#1E3A8A] bg-white hover:bg-blue-50/70 disabled:opacity-50 text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Kiểm tra từ khóa (+15% thưởng)
-                    </button>
-                  </form>
+            {/* Compact piece feedback line */}
+            {lastFeedback && !keywordSolved && !isChallengeFailed && (
+              <div
+                className={`rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold flex items-start gap-2.5 ${
+                  lastFeedback.correct
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-slate-100 border-slate-300 text-slate-800'
+                }`}
+              >
+                {lastFeedback.correct ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
                 ) : (
-                  <p className="text-xs font-semibold text-emerald-800">
-                    ✓ Đã giải mã thành công từ khóa thưởng!
-                  </p>
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
+                <span>{lastFeedback.message}</span>
+              </div>
+            )}
+          </section>
 
-                {keywordMessage && (
-                  <p className="text-xs text-slate-700 leading-relaxed">
-                    {keywordMessage}
+          {/* RIGHT: Direct No-Accent Vietnamese Keyword Letter Boxes (+ Victory / Defeat States) */}
+          <section className="lg:col-span-6 rounded-[28px] bg-gradient-to-b from-[#0E3166] via-[#0B2653] to-[#081C3E] text-white border-2 border-white/90 shadow-[0_16px_40px_rgba(10,32,74,0.3)] p-5 sm:p-7 space-y-5">
+            {keywordSolved ? (
+              /* ==================== VICTORY CELEBRATION ==================== */
+              <div className="space-y-5">
+                <div className="flex items-start gap-4">
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#FEF08A] to-[#F59E0B] text-[#451A03] border-2 border-white flex items-center justify-center shrink-0 shadow-[0_0_25px_rgba(250,204,21,0.45)]">
+                    <Award className="w-8 h-8" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-mono text-xs font-extrabold text-[#6EE7B7] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>GIẢI MÃ THÀNH CÔNG · ĐÃ XÁC NHẬN ĐỌC</span>
+                    </p>
+                    <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#FFE57F] leading-tight">
+                      {puzzle.secretKeyword}
+                    </h2>
+                  </div>
+                </div>
+
+                {/* Revealed golden word tiles */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 py-2">
+                  {wordCharSlots.map((slots, wIdx) => (
+                    <div key={wIdx} className="inline-flex items-center gap-1.5">
+                      {slots.map((slot) => (
+                        <span
+                          key={slot.flatIndex}
+                          className="w-9 h-11 sm:w-10 sm:h-12 rounded-xl bg-gradient-to-b from-[#FFE57F] to-[#F59E0B] text-[#3B1702] border-2 border-white font-display text-base sm:text-lg font-extrabold flex items-center justify-center shadow-[0_6px_14px_rgba(250,204,21,0.4)]"
+                        >
+                          {slot.displayChar}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Meaning of keyword with the book */}
+                <div className="rounded-2xl bg-white/10 border border-white/20 p-4 space-y-2">
+                  <p className="text-xs font-mono font-bold text-[#FFE57F]">
+                    Ý NGHĨA TỪ KHÓA VỚI CUỐN SÁCH
                   </p>
-                )}
-              </section>
-
-              {/* Finalize CTA Card */}
-              <section className="passport-paper rounded-xl border border-[#D8D0C0] p-5 sm:p-6 space-y-4">
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Hoàn thành & Chấm bài cùng AI
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {allFinished
-                      ? 'Em đã mở hết cả 4 mảnh ghép! Bấm nút bên dưới để AI tổng kết điểm và cấp con dấu Hộ chiếu.'
-                      : `Em cần mở hết ${totalPieces} mảnh ghép trước khi gửi bài chấm (còn ${totalPieces - completedCount} mảnh).`}
+                  <p className="text-sm sm:text-[15px] text-sky-50 leading-relaxed">
+                    {puzzle.keywordExplanation}
                   </p>
                 </div>
 
-                {evalError && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2"
-                  >
-                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>{evalError}</span>
-                  </div>
-                )}
+                <div className="rounded-2xl bg-emerald-500/18 border border-emerald-300/40 px-4 py-3 text-xs sm:text-sm text-emerald-100 flex items-center gap-2.5 font-semibold">
+                  <CheckCircle2 className="w-5 h-5 text-[#6EE7B7] shrink-0" aria-hidden="true" />
+                  <span>
+                    Cuốn sách &ldquo;{draft.title}&rdquo; đã được tự động đóng dấu vào Hộ chiếu đọc sách và cộng điểm bảng xếp hạng!
+                  </span>
+                </div>
 
                 <button
                   type="button"
-                  disabled={!allFinished || evaluating}
-                  onClick={handleFinalizeEvaluation}
-                  className="w-full min-h-[46px] px-5 py-2.5 rounded-lg bg-[#1E3A8A] text-white text-sm font-semibold hover:bg-[#172E6E] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  onClick={() =>
+                    onCancelToDashboard(
+                      `Đã đóng dấu xác nhận cuốn "${draft.title}" vào Hộ chiếu đọc sách!`
+                    )
+                  }
+                  className="w-full min-h-[50px] px-6 py-3 rounded-2xl bg-gradient-to-r from-[#FFE57F] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] font-display text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(250,204,21,0.35)] transition-all cursor-pointer"
                 >
-                  {evaluating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      <span>AI đang chấm bài & tạo nhận xét...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4" aria-hidden="true" />
-                      <span>Gửi kết quả cho AI xác nhận</span>
-                    </>
-                  )}
+                  <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                  <span>Quay về Hộ chiếu đọc sách</span>
+                </button>
+              </div>
+            ) : isChallengeFailed ? (
+              /* ==================== DEFEAT / RETRY STATE ==================== */
+              <div className="space-y-5 py-2">
+                <div className="flex items-start gap-4">
+                  <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border-2 border-rose-300/50 text-rose-200 flex items-center justify-center shrink-0">
+                    <XCircle className="w-8 h-8" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-mono text-xs font-extrabold text-rose-300">
+                      CHƯA VƯỢT QUA THỬ THÁCH
+                    </p>
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white leading-snug">
+                      Em chưa hoàn thành xác nhận đọc sách lần này
+                    </h2>
+                  </div>
+                </div>
+
+                <p className="text-sm text-sky-100/90 leading-relaxed">
+                  Cả 4 mảnh ghép đều chưa mở được và em đã đoán từ khóa quá 2 lần. Đừng nản lòng nhé — em có thể thử giải mã lại ngay hoặc đọc kỹ lại những chi tiết chính trong cuốn{' '}
+                  <strong className="text-[#FFE57F]">&ldquo;{draft.title}&rdquo;</strong>!
+                </p>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleRetryChallenge}
+                    className="flex-1 min-h-[48px] px-5 py-3 rounded-2xl bg-gradient-to-r from-[#FFE57F] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] font-display text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    <span>Thử lại</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCancelToDashboard()}
+                    className="flex-1 min-h-[48px] px-5 py-3 rounded-2xl bg-white/14 hover:bg-white/22 border border-white/30 text-white font-display text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                    <span>Quay lại đọc kỹ sách hơn</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* ==================== ACTIVE KEYWORD LETTER BOXES ==================== */
+              <form onSubmit={handleCheckKeyword} className="space-y-5">
+                <div className="flex items-start gap-3">
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#FFE57F] to-[#F59E0B] text-[#451A03] flex items-center justify-center shadow-sm shrink-0">
+                    <KeyRound className="w-6 h-6" aria-hidden="true" />
+                  </span>
+                  <div className="space-y-1">
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#FFE57F] leading-tight">
+                      Từ khóa gồm {totalLetters} chữ cái
+                    </h2>
+                    <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed">
+                      Điền trực tiếp <strong>tiếng Việt không dấu</strong> vào từng ô chữ bên dưới. Em có thể giải mã bất cứ lúc nào!
+                    </p>
+                  </div>
+                </div>
+
+                {/* Direct Editable Per-Letter Boxes (grouped cleanly by word) */}
+                <div className="rounded-2xl bg-white/8 border border-white/18 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                    {wordCharSlots.map((slots, wIdx) => (
+                      <div key={wIdx} className="inline-flex items-center gap-1.5">
+                        {slots.map((slot) => (
+                          <input
+                            key={slot.flatIndex}
+                            ref={(el) => {
+                              inputRefs.current[slot.flatIndex] = el;
+                            }}
+                            type="text"
+                            inputMode="text"
+                            autoComplete="off"
+                            spellCheck={false}
+                            aria-label={`Chữ cái thứ ${slot.flatIndex + 1} của từ khóa`}
+                            value={letterInputs[slot.flatIndex] ?? ''}
+                            onChange={(e) => handleLetterChange(slot.flatIndex, e.target.value)}
+                            onKeyDown={(e) => handleLetterKeyDown(slot.flatIndex, e)}
+                            onPaste={(e) => handleLetterPaste(slot.flatIndex, e)}
+                            className={`w-9 h-11 sm:w-11 sm:h-13 rounded-xl border-2 text-center font-mono text-lg sm:text-xl font-extrabold uppercase transition-all focus:outline-none focus:scale-105 ${
+                              letterInputs[slot.flatIndex]
+                                ? 'bg-white text-[#0B224C] border-[#FDE047] shadow-[0_4px_14px_rgba(253,224,71,0.3)]'
+                                : 'bg-white/12 text-white border-sky-300/45 placeholder:text-sky-200/40 focus:border-[#FFE57F] focus:bg-white/20'
+                            }`}
+                            placeholder="·"
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-3.5 flex items-center justify-between text-[11px] font-mono text-sky-200/85 tabular-nums">
+                    <span>
+                      Đã điền: {filledCount}/{totalLetters} chữ cái
+                    </span>
+                    {filledCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLetterInputs(Array.from({ length: totalLetters }, () => ''));
+                          setKeywordFeedback(null);
+                          inputRefs.current[0]?.focus();
+                        }}
+                        className="text-[#FFE57F] hover:underline font-semibold cursor-pointer"
+                      >
+                        Xóa ô chữ
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Submit button right under letter boxes (NO separate keyword input field) */}
+                <button
+                  type="submit"
+                  disabled={filledCount < totalLetters}
+                  className="w-full min-h-[50px] px-5 py-3 rounded-2xl bg-gradient-to-r from-[#FFE57F] via-[#FACC15] to-[#F59E0B] hover:brightness-105 disabled:opacity-45 text-[#2B1700] font-display text-base font-extrabold shadow-[0_10px_24px_rgba(250,204,21,0.28)] transition-all cursor-pointer"
+                >
+                  Xác nhận từ khóa
                 </button>
 
-                {Object.keys(selectedAnswers).length > 0 && (
-                  <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                    Trả lời đúng: {correctCount}/{totalPieces} câu · Điểm dự kiến:{' '}
-                    {currentScorePercent}%
+                {keywordFeedback && (
+                  <div
+                    role="alert"
+                    className={`rounded-2xl px-4 py-3 text-xs sm:text-sm font-semibold flex items-start gap-2.5 border ${
+                      keywordFeedback.type === 'error'
+                        ? 'bg-rose-500/20 border-rose-300/40 text-rose-100'
+                        : 'bg-emerald-500/20 border-emerald-300/40 text-emerald-100'
+                    }`}
+                  >
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{keywordFeedback.text}</span>
+                  </div>
+                )}
+
+                {/* Exact Hint Rule: ONLY visible when player answered ALL 4 pieces correctly AND failed keyword >= 2 times */}
+                {canShowKeywordHint ? (
+                  <div className="rounded-2xl bg-amber-300/18 border border-[#FDE047]/60 p-4 space-y-1.5">
+                    <p className="font-mono text-xs font-extrabold text-[#FFE57F] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>GỢI Ý ĐẶC BIỆT ĐÃ MỞ</span>
+                    </p>
+                    <p className="text-sm text-white leading-relaxed">{puzzle.keywordHint}</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-sky-200/75 leading-relaxed flex items-start gap-2">
+                    <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-sky-300/70" aria-hidden="true" />
+                    <span>
+                      Gợi ý từ khóa chỉ mở sau khi em trả lời đúng đủ 4/4 mảnh ghép và nhập sai từ khóa 2 lần
+                      {keywordWrongAttempts > 0 ? ` (đã thử sai ${keywordWrongAttempts} lần)` : ''}.
+                    </span>
                   </p>
                 )}
-              </section>
+              </form>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* ==================== MODAL QUESTION POPUP (Only shown when a piece is clicked) ==================== */}
+      {activePiece && !keywordSolved && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Câu hỏi mảnh ghép số ${activePiece.id}`}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-xl rounded-[28px] bg-white border-2 border-[#93C5FD] shadow-[0_24px_60px_rgba(11,34,76,0.45)] overflow-hidden">
+            {/* Live 30s Countdown Bar */}
+            <div className="h-2.5 bg-slate-100 w-full overflow-hidden">
+              <div
+                style={{ width: `${timerPercent}%` }}
+                className={`h-full transition-all duration-1000 ease-linear ${
+                  secondsLeft <= 8
+                    ? 'bg-rose-500'
+                    : secondsLeft <= 15
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-500'
+                }`}
+              />
+            </div>
+
+            <div className="p-5 sm:p-7 space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="px-3 py-1 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] font-mono text-xs font-extrabold text-[#1D4ED8]">
+                  MẢNH GHÉP #{activePiece.id} · {activePiece.pieceTitle}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 font-mono text-base font-extrabold tabular-nums ${
+                    secondsLeft <= 8 ? 'text-rose-600 animate-pulse' : 'text-[#0F2F6B]'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" aria-hidden="true" />
+                  <span>{secondsLeft}s</span>
+                </span>
+              </div>
+
+              <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#0B224C] leading-snug">
+                {activePiece.question}
+              </h3>
+
+              <div className="space-y-2.5">
+                {activePiece.options.map((opt, idx) => {
+                  const letter = String.fromCharCode(65 + idx);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleChooseOption(activePiece.id, idx)}
+                      className="group w-full min-h-[52px] px-4 py-3 rounded-2xl border-2 border-[#DCEBFA] bg-[#F8FBFF] hover:border-[#2563EB] hover:bg-[#EFF6FF] hover:-translate-y-0.5 text-left text-sm sm:text-[15px] font-semibold text-[#0B224C] flex items-center gap-3.5 transition-all cursor-pointer shadow-2xs"
+                    >
+                      <span className="w-8 h-8 rounded-xl bg-white group-hover:bg-[#1D4ED8] group-hover:text-white border border-[#BFDBFE] font-mono text-xs font-extrabold text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors">
+                        {letter}
+                      </span>
+                      <span className="leading-snug">{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-slate-500 text-center">
+                Hoàn thành câu hỏi này (hoặc hết 30 giây) mới có thể chọn mảnh ghép tiếp theo.
+              </p>
             </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
     </div>
   );
 }

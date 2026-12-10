@@ -1,15 +1,80 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_NAME = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const QUIZ_CACHE_FILE = path.resolve(__dirname, '.quiz-cache.json');
+const AI_PUZZLE_TIMEOUT_MS = 7000;
+const RETRY_DELAY_MS = 2000;
+const MAX_RETRIES = 3;
+
+interface CachedQuizPiece {
+  id: number;
+  pieceTitle: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+interface CachedQuizPayload {
+  bookThemeTag: string;
+  secretKeyword: string;
+  keywordHint: string;
+  keywordExplanation: string;
+  illustrationEmoji: string;
+  illustrationCaption: string;
+  pieces: CachedQuizPiece[];
+  cachedAt: string;
+}
+
+const quizCache = new Map<string, CachedQuizPayload>();
+
+function normalizeBookKey(title: string): string {
+  return title
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function loadQuizCacheFromDisk() {
+  try {
+    if (!fs.existsSync(QUIZ_CACHE_FILE)) return;
+    const raw = fs.readFileSync(QUIZ_CACHE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, CachedQuizPayload>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && Array.isArray(v.pieces) && v.pieces.length === 4 && v.secretKeyword) {
+        quizCache.set(k, v);
+      }
+    }
+  } catch {
+    // Start with empty cache if unreadable
+  }
+}
+
+function saveQuizCacheToDisk() {
+  try {
+    const obj: Record<string, CachedQuizPayload> = {};
+    for (const [k, v] of quizCache.entries()) {
+      obj[k] = v;
+    }
+    fs.writeFileSync(QUIZ_CACHE_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
+loadQuizCacheFromDisk();
 
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -28,6 +93,118 @@ function createGeminiClient(): GoogleGenAI {
   });
 }
 
+function isRetryableOverloadError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('overloaded') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('500') ||
+    msg.includes('DEADLINE_EXCEEDED')
+  );
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`TIMEOUT:${label}`));
+    }, timeoutMs);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+async function generateContentFastWithRetry(
+  ai: GoogleGenAI,
+  params: {
+    contents: unknown;
+    systemInstruction?: string;
+    responseMimeType?: string;
+    responseSchema?: unknown;
+    deadlineMs?: number;
+  }
+) {
+  const startedAt = Date.now();
+  const totalDeadline = params.deadlineMs ?? 0;
+
+  // Attempt sequence: primary model first, fallback to flash-lite if overloaded or failing
+  const modelSequence = [PRIMARY_MODEL, FALLBACK_MODEL, FALLBACK_MODEL];
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    const model = modelSequence[Math.min(attempt, modelSequence.length - 1)];
+    const remainingMs = totalDeadline > 0 ? totalDeadline - (Date.now() - startedAt) : 0;
+    if (totalDeadline > 0 && remainingMs < 600) {
+      throw new Error('TIMEOUT:DEADLINE_EXCEEDED');
+    }
+
+    const config: Record<string, unknown> = {};
+    if (params.systemInstruction) config.systemInstruction = params.systemInstruction;
+    if (params.responseMimeType) config.responseMimeType = params.responseMimeType;
+    if (params.responseSchema) config.responseSchema = params.responseSchema;
+
+    // Lowest-latency thinking config supported by each model
+    if (model === PRIMARY_MODEL) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    } else if (model === FALLBACK_MODEL) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+    }
+
+    try {
+      const callPromise = ai.models.generateContent({
+        model,
+        contents: params.contents as never,
+        config: config as never,
+      });
+
+      const response =
+        totalDeadline > 0
+          ? await withTimeout(callPromise, Math.max(800, remainingMs), 'AI_CALL')
+          : await callPromise;
+      return response;
+    } catch (err) {
+      lastError = err;
+      const errMsg = err instanceof Error ? err.message : String(err ?? '');
+      if (errMsg.startsWith('TIMEOUT:')) {
+        throw err;
+      }
+      const canRetry = attempt < MAX_RETRIES - 1 && isRetryableOverloadError(err);
+      if (!canRetry && model === PRIMARY_MODEL && attempt === 0) {
+        // Immediately try fallback model once if primary failed for another transient reason
+        continue;
+      }
+      if (canRetry) {
+        const waitMs =
+          totalDeadline > 0
+            ? Math.min(RETRY_DELAY_MS, Math.max(0, totalDeadline - (Date.now() - startedAt) - 1200))
+            : RETRY_DELAY_MS;
+        if (waitMs > 0) {
+          await delay(waitMs);
+        } else if (totalDeadline > 0) {
+          throw new Error('TIMEOUT:RETRY_BUDGET_EXCEEDED');
+        }
+      } else {
+        break;
+      }
+    }
+  }
+
+  throw lastError ?? new Error('Không thể nhận phản hồi từ mô hình AI.');
+}
+
 function getFriendlyError(error: unknown): { status: number; message: string } {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   if (raw.includes('GEMINI_API_KEY')) {
@@ -36,7 +213,7 @@ function getFriendlyError(error: unknown): { status: number; message: string } {
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
     return {
       status: 429,
-      message: 'Hệ thống AI đang vượt hạn mức tạm thời. Vui lòng thử lại sau ít phút hoặc kiểm tra hạn mức API.',
+      message: 'Hệ thống AI đang quá tải tạm thời. Em vui lòng thử lại sau ít phút nhé!',
     };
   }
   if (raw.includes('403') || raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID')) {
@@ -47,7 +224,316 @@ function getFriendlyError(error: unknown): { status: number; message: string } {
   }
   return {
     status: 500,
-    message: 'Hệ thống AI đang bận một chút, chưa thể xử lý yêu cầu ngay. Vui lòng thử lại sau vài giây nhé!',
+    message: 'Hệ thống AI đang bận một chút, chưa thể xử lý yêu cầu ngay. Em vui lòng thử lại sau vài giây nhé!',
+  };
+}
+
+// Instant high-quality backup puzzle library (used ONLY when AI exceeds the 7-second timeout or suffers transient 503 overload)
+const CURATED_BACKUP_PUZZLES: Record<string, Omit<CachedQuizPayload, 'cachedAt'>> = {
+  'dế mèn phiêu lưu ký': {
+    bookThemeTag: 'Phiêu lưu · Trưởng thành',
+    secretKeyword: 'TRƯỞNG THÀNH',
+    keywordHint: 'Quá trình Dế Mèn vượt qua tính kiêu căng để trở nên chín chắn, biết yêu thương.',
+    keywordExplanation:
+      'Hành trình phiêu lưu giúp Dế Mèn từ một chú dế kiêu ngạo trở thành người biết sẻ chia, dũng cảm và sống có trách nhiệm với bạn bè muôn loài.',
+    illustrationEmoji: '🦗🌿✨',
+    illustrationCaption: 'Chú Dế Mèn vươn mình trên đồng cỏ xanh sau những bài học lớn của tuổi trẻ.',
+    pieces: [
+      {
+        id: 1,
+        pieceTitle: 'Người bạn hàng xóm',
+        question: 'Vì trò đùa dại dột nào của Dế Mèn mà Dế Choắt phải chịu kết cục đáng thương?',
+        options: [
+          'Trêu chọc chị Cốc rồi chui tọt vào hang sâu',
+          'Đẩy Dế Choắt xuống dòng suối chảy xiết',
+          'Tranh giành cỏ non với họ hàng nhà Kiến',
+          'Bỏ mặc Dế Choắt giữa cơn bão lớn',
+        ],
+        correctIndex: 0,
+        explanation: 'Dế Mèn hát trêu chị Cốc rồi trốn vào hang, khiến chị Cốc tưởng nhầm Dế Choắt và mổ chết bạn.',
+      },
+      {
+        id: 2,
+        pieceTitle: 'Bài học đường đời',
+        question: 'Trước khi qua đời, Dế Choắt đã khuyên Dế Mèn điều gì thấm thía nhất?',
+        options: [
+          'Ở đời mà có thói hung hăng bậy bạ, có óc mà không biết nghĩ thì sớm muộn cũng mang vạ',
+          'Hãy luôn đào hang thật sâu để tránh kẻ thù mạnh hơn',
+          'Chỉ nên kết bạn với những loài khỏe mạnh nhất đồng cỏ',
+          'Không bao giờ nên rời khỏi quê nhà đi phiêu lưu',
+        ],
+        correctIndex: 0,
+        explanation: 'Lời trăn trối của Dế Choắt là bài học đường đời đầu tiên khiến Dế Mèn day dứt và thay đổi.',
+      },
+      {
+        id: 3,
+        pieceTitle: 'Bạn đồng hành',
+        question: 'Ai là người bạn kết nghĩa đồng hành cùng Dế Mèn trên nhiều chặng đường phiêu lưu?',
+        options: ['Dế Trũi', 'Bác Xiến Tóc', 'Anh Bọ Ngựa', 'Chị Nhà Trò'],
+        correctIndex: 0,
+        explanation: 'Dế Trũi hiền lành, gan dạ đã trở thành người anh em kết nghĩa gắn bó với Dế Mèn.',
+      },
+      {
+        id: 4,
+        pieceTitle: 'Lý tưởng cao đẹp',
+        question: 'Cuối tác phẩm, Dế Mèn và bạn bè muôn loài hướng tới khát vọng lớn nào?',
+        options: [
+          'Muôn loài đoàn kết, hòa bình và làm anh em một nhà',
+          'Tìm ra kho báu vàng bạc dưới lòng đất',
+          'Xây dựng vương quốc riêng cho họ nhà Dế',
+          'Chinh phục mọi loài chim trên bầu trời',
+        ],
+        correctIndex: 0,
+        explanation: 'Tác phẩm khép lại với ước mơ muôn loài hòa bình, đoàn kết và yêu thương lẫn nhau.',
+      },
+    ],
+  },
+  'hoàng tử bé': {
+    bookThemeTag: 'Triết lý · Tình bạn',
+    secretKeyword: 'TRÁI TIM',
+    keywordHint: 'Nơi duy nhất giúp con người nhìn thấy những điều cốt lõi vô hình trước mắt.',
+    keywordExplanation:
+      'Thông điệp bất hủ của Hoàng tử bé nhắc ta rằng: "Người ta chỉ nhìn thấy rõ bằng trái tim. Điều cốt lõi thì vô hình trong mắt thường."',
+    illustrationEmoji: '🤴🌹🦊',
+    illustrationCaption: 'Hoàng tử bé bên đóa hoa hồng kiêu hãnh và chú cáo nhỏ dưới bầu trời sao.',
+    pieces: [
+      {
+        id: 1,
+        pieceTitle: 'Hành tinh quê hương',
+        question: 'Hoàng tử bé đến từ tiểu hành tinh nào?',
+        options: ['Tiểu hành tinh B612', 'Tiểu hành tinh C305', 'Hành tinh Sao Hỏa', 'Tiểu hành tinh A101'],
+        correctIndex: 0,
+        explanation: 'Tiểu hành tinh B612 rất nhỏ bé với ba ngọn núi lửa và một đóa hoa hồng duy nhất.',
+      },
+      {
+        id: 2,
+        pieceTitle: 'Bông hoa duy nhất',
+        question: 'Điều gì khiến bông hoa hồng của Hoàng tử bé trở nên đặc biệt hơn hàng ngàn bông hồng khác?',
+        options: [
+          'Vì cậu đã dành thời gian tưới nước, che chắn và yêu thương bông hoa ấy',
+          'Vì bông hoa ấy có cánh màu vàng rực rỡ duy nhất trên đời',
+          'Vì bông hoa ấy biết hát vào mỗi buổi bình minh',
+          'Vì bông hoa ấy mọc trên đỉnh núi lửa cao nhất',
+        ],
+        correctIndex: 0,
+        explanation: 'Chính thời gian và tình yêu thương ta dành cho một điều gì đó làm nó trở nên duy nhất.',
+      },
+      {
+        id: 3,
+        pieceTitle: 'Người bạn trên Trái Đất',
+        question: 'Nhân vật nào đã dạy Hoàng tử bé ý nghĩa của việc "cảm hóa" và trách nhiệm?',
+        options: ['Chú Cáo', 'Ông Vua', 'Người Thắp Đèn', 'Nhà Địa Lý'],
+        correctIndex: 0,
+        explanation: 'Chú Cáo dạy rằng bạn sẽ mãi có trách nhiệm với điều mà bạn đã cảm hóa.',
+      },
+      {
+        id: 4,
+        pieceTitle: 'Bức vẽ đầu tiên',
+        question: 'Người phi công kể chuyện từng vẽ hình gì mà người lớn lại nhìn nhầm thành chiếc mũ?',
+        options: [
+          'Con trăn nuốt chửng một con voi',
+          'Ngọn núi lửa đang ngủ yên',
+          'Con cừu nằm trong chiếc hộp gỗ',
+          'Đám mây bay ngang sa mạc Sahara',
+        ],
+        correctIndex: 0,
+        explanation: 'Người lớn chỉ nhìn bên ngoài nên thấy chiếc mũ, còn trẻ thơ nhìn thấy con trăn nuốt con voi.',
+      },
+    ],
+  },
+  'totto-chan bên cửa sổ': {
+    bookThemeTag: 'Giáo dục · Tuổi thơ',
+    secretKeyword: 'TÔN TRỌNG',
+    keywordHint: 'Cách thầy hiệu trưởng Kobayashi đối xử với mọi đứa trẻ tại ngôi trường Tomoe.',
+    keywordExplanation:
+      'Ngôi trường Tomoe chứng minh rằng khi trẻ em được lắng nghe, tin tưởng và tôn trọng sự khác biệt, các em sẽ lớn lên hạnh phúc và tử tế.',
+    illustrationEmoji: '🚃🌸👧',
+    illustrationCaption: 'Lớp học trong toa tàu cũ ngập tràn nắng sớm và tiếng cười ở trường Tomoe.',
+    pieces: [
+      {
+        id: 1,
+        pieceTitle: 'Ngôi trường kỳ diệu',
+        question: 'Lớp học ở trường tiểu học Tomoe có điểm gì độc đáo nhất?',
+        options: [
+          'Được làm từ những toa tàu điện cũ',
+          'Nằm trên một con thuyền gỗ giữa hồ',
+          'Được xây hoàn toàn bằng tre và lá cọ',
+          'Nằm trên đỉnh một tòa tháp đồng hồ',
+        ],
+        correctIndex: 0,
+        explanation: 'Trường Tomoe sử dụng những toa tàu điện cũ làm lớp học đầy sáng tạo và ấm áp.',
+      },
+      {
+        id: 2,
+        pieceTitle: 'Cuộc trò chuyện 4 tiếng',
+        question: 'Trong ngày đầu tiên gặp mặt, thầy hiệu trưởng Kobayashi đã làm gì khiến Totto-chan cảm động?',
+        options: [
+          'Kiên nhẫn lắng nghe cô bé kể chuyện suốt 4 tiếng đồng hồ',
+          'Tặng cô bé một chiếc cặp sách mới tinh',
+          'Cho cô bé nghỉ học cả tuần để đi chơi',
+          'Đọc cho cô bé nghe hết một cuốn truyện tranh',
+        ],
+        correctIndex: 0,
+        explanation: 'Thầy Kobayashi chăm chú lắng nghe Totto-chan suốt 4 giờ không ngắt lời, giúp em cảm thấy được yêu thương.',
+      },
+      {
+        id: 3,
+        pieceTitle: 'Bữa trưa đặc biệt',
+        question: 'Thầy hiệu trưởng quy định hộp cơm trưa của học sinh trường Tomoe cần có đủ những gì?',
+        options: [
+          'Thức ăn của biển và thức ăn của núi',
+          'Bánh ngọt và sữa tươi mỗi ngày',
+          'Ba loại trái cây theo mùa',
+          'Cơm nắm và trà xanh nóng',
+        ],
+        correctIndex: 0,
+        explanation: 'Quy định "của biển và của núi" vừa giúp bữa ăn đủ chất vừa nhẹ nhàng, công bằng với mọi gia đình.',
+      },
+      {
+        id: 4,
+        pieceTitle: 'Tình bạn đẹp',
+        question: 'Totto-chan đã làm điều gì đầy nỗ lực để giúp người bạn Yasuaki-chan bị bại liệt?',
+        options: [
+          'Mời và kiên trì giúp bạn trèo lên cây của riêng mình',
+          'Tự tay đóng một chiếc xe đạp hai bánh tặng bạn',
+          'Viết một bức thư dài gửi cho thị trưởng thành phố',
+          'Vẽ tặng bạn một bức tranh khổng lồ trên sân trường',
+        ],
+        correctIndex: 0,
+        explanation: 'Totto-chan đã cố gắng hết sức để đưa Yasuaki-chan lên cây, mang lại cho bạn niềm vui chưa từng có.',
+      },
+    ],
+  },
+  'sự tích quả dưa hấu': {
+    bookThemeTag: 'Cổ tích · Ý chí tự lập',
+    secretKeyword: 'TỰ LẬP',
+    keywordHint: 'Phẩm chất đáng quý giúp Mai An Tiêm sống vững vàng và tạo nên kỳ tích trên đảo hoang.',
+    keywordExplanation:
+      'Câu chuyện Mai An Tiêm tôn vinh sức lao động bền bỉ, tinh thần tự lập và niềm tin vào đôi bàn tay của chính mình.',
+    illustrationEmoji: '🍉🏝️🌊',
+    illustrationCaption: 'Những quả dưa hấu đỏ thắm trôi theo sóng biển từ hòn đảo nắng gió của Mai An Tiêm.',
+    pieces: [
+      {
+        id: 1,
+        pieceTitle: 'Nhân vật chính',
+        question: 'Ai là nhân vật chính trong câu chuyện Sự tích quả dưa hấu?',
+        options: ['Mai An Tiêm', 'Sơn Tinh', 'Thạch Sanh', 'Chử Đồng Tử'],
+        correctIndex: 0,
+        explanation: 'Mai An Tiêm là con nuôi của Vua Hùng, nổi tiếng thông minh, khéo léo và giàu nghị lực.',
+      },
+      {
+        id: 2,
+        pieceTitle: 'Thử thách ngoài đảo',
+        question: 'Nhờ đâu gia đình Mai An Tiêm phát hiện ra hạt giống quả dưa hấu trên đảo hoang?',
+        options: [
+          'Đàn chim lạ từ phương Tây bay tới nhả hạt xuống bãi cát',
+          'Một chiếc thuyền buôn đánh rơi bao hạt giống',
+          'Vua Hùng bí mật gửi người mang hạt ra đảo',
+          'Gia đình đào được hũ hạt giống cổ dưới hang đá',
+        ],
+        correctIndex: 0,
+        explanation: 'Mai An Tiêm thấy chim ăn được nên tin quả ấy ăn được, liền nhặt hạt gieo trồng cẩn thận.',
+      },
+      {
+        id: 3,
+        pieceTitle: 'Cách gửi tin về đất liền',
+        question: 'Mai An Tiêm đã làm gì để đưa giống dưa quý về đất liền?',
+        options: [
+          'Khắc tên mình lên vỏ dưa rồi thả trôi theo dòng nước biển',
+          'Đóng bè lớn chở dưa vượt bão về kinh đô',
+          'Nhờ đàn chim biển gắp hạt bay về đất liền',
+          'Đốt lửa khói trên đỉnh núi để gọi thuyền qua lại',
+        ],
+        correctIndex: 0,
+        explanation: 'Những quả dưa khắc tên Mai An Tiêm trôi vào bờ khiến dân chúng và nhà vua biết đến giống quả quý.',
+      },
+      {
+        id: 4,
+        pieceTitle: 'Thông điệp dân gian',
+        question: 'Bài học sâu sắc nhất mà truyện Sự tích quả dưa hấu gửi gắm là gì?',
+        options: [
+          'Trân trọng sức lao động, sống tự lập và không khuất phục trước khó khăn',
+          'Chỉ có của cải ban tặng mới mang lại hạnh phúc lâu dài',
+          'Nên tránh xa những vùng đất mới lạ đầy nguy hiểm',
+          'May mắn quan trọng hơn sự chăm chỉ và sáng tạo',
+        ],
+        correctIndex: 0,
+        explanation: 'Thành quả bền vững nhất luôn đến từ đôi tay cần cù, trí tuệ và lòng kiên trì của chính mình.',
+      },
+    ],
+  },
+};
+
+function buildBackupPuzzle(title: string, author: string): Omit<CachedQuizPayload, 'cachedAt'> {
+  const key = normalizeBookKey(title);
+  for (const [knownKey, preset] of Object.entries(CURATED_BACKUP_PUZZLES)) {
+    if (key === knownKey || key.includes(knownKey) || knownKey.includes(key)) {
+      return preset;
+    }
+  }
+
+  const safeAuthor = author && author !== 'Đang cập nhật' ? author : 'tác giả cuốn sách';
+  return {
+    bookThemeTag: 'Khám phá tri thức',
+    secretKeyword: 'TRI THỨC',
+    keywordHint: 'Kho báu quý giá nhất mà mỗi trang sách mở ra cho người đọc ham học hỏi.',
+    keywordExplanation: `Mỗi trang sách trong "${title}" mang lại nguồn tri thức và cảm xúc mới, giúp người đọc trưởng thành hơn từng ngày.`,
+    illustrationEmoji: '📖✨🧭',
+    illustrationCaption: `Ánh sáng tri thức tỏa ra từ những trang sách "${title}".`,
+    pieces: [
+      {
+        id: 1,
+        pieceTitle: 'Tác phẩm & Tác giả',
+        question: `Cuốn sách "${title}" do ai sáng tác hoặc biên soạn?`,
+        options: [
+          safeAuthor,
+          'Một nhà thám hiểm cổ đại không rõ tên',
+          'Chỉ là tập bản đồ địa lý không lời',
+          'Tập tuyển chọn công thức toán cao cấp',
+        ],
+        correctIndex: 0,
+        explanation: `Ghi nhớ đúng tên tác phẩm "${title}" và tác giả (${safeAuthor}) là bước đầu tiên của một bạn đọc tinh tế.`,
+      },
+      {
+        id: 2,
+        pieceTitle: 'Cách đọc sâu',
+        question: `Khi đọc cuốn "${title}", điều gì giúp em hiểu sâu sắc nhất thông điệp của sách?`,
+        options: [
+          'Chú ý hành động, cảm xúc của nhân vật và suy ngẫm ý nghĩa bài học',
+          'Chỉ đọc lướt trang bìa và mục lục trong vài giây',
+          'Bỏ qua hoàn toàn phần diễn biến chính của cuốn sách',
+          'Đọc thật nhanh mà không cần nhớ bất kỳ chi tiết nào',
+        ],
+        correctIndex: 0,
+        explanation: 'Đọc chậm rãi, đặt mình vào câu chuyện và rút ra bài học giúp nội dung sách đọng lại rất lâu.',
+      },
+      {
+        id: 3,
+        pieceTitle: 'Giá trị kết nối',
+        question: `Vì sao việc ghi lại cảm nhận và trích dẫn tâm đắc sau khi đọc "${title}" lại rất hữu ích?`,
+        options: [
+          'Giúp lưu giữ cảm xúc chân thực, rèn tư duy và chia sẻ cảm hứng tới bạn bè',
+          'Chỉ để trang trí cho đủ dòng chữ',
+          'Để quên nhanh nội dung cuốn sách vừa đọc',
+          'Vì sách chỉ cần đọc một lần rồi không cần suy nghĩ nữa',
+        ],
+        correctIndex: 0,
+        explanation: 'Viết cảm nhận là cách biến kiến thức trong sách thành trải nghiệm sống của riêng em.',
+      },
+      {
+        id: 4,
+        pieceTitle: 'Lan tỏa văn hóa đọc',
+        question: `Sau khi hoàn thành cuốn "${title}", em nên làm gì để lan tỏa giá trị cuốn sách?`,
+        options: [
+          'Chia sẻ câu chuyện hay và bài học ý nghĩa với bạn bè, thầy cô hoặc gia đình',
+          'Cất kín cuốn sách và không bao giờ nhắc tới nữa',
+          'Không cần chia sẻ vì mỗi người chỉ nên giữ cho riêng mình',
+          'Chỉ xem tranh minh họa mà bỏ qua nội dung chữ',
+        ],
+        correctIndex: 0,
+        explanation: 'Niềm vui đọc sách sẽ nhân đôi khi ta cùng kể lại và trao đổi điều hay với mọi người.',
+      },
+    ],
   };
 }
 
@@ -56,10 +542,10 @@ async function startServer() {
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.json({ ok: true, cachedBooks: quizCache.size });
   });
 
-  // 1. AI Spellcheck for Book Title & Author
+  // 1. AI Spellcheck for Book Title & Author (fast, low-latency with fallback)
   app.post('/api/books/spellcheck', async (req: Request, res: Response) => {
     try {
       const title = String(req.body?.title ?? '').trim().slice(0, 160);
@@ -70,28 +556,26 @@ async function startServer() {
       }
 
       const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: `Kiểm tra chính tả và chuẩn hóa tên sách tiếng Việt (hoặc tên sách dịch phổ biến tại Việt Nam) và tên tác giả sau:
+      const response = await generateContentFastWithRetry(ai, {
+        contents: `Kiểm tra chính tả và chuẩn hóa tên sách tiếng Việt (hoặc sách dịch phổ biến tại Việt Nam) và tên tác giả sau:
 - Tên sách học sinh nhập: "${title}"
 - Tác giả học sinh nhập: "${author || '(chưa nhập)'}"
 
-Nếu tên sách hoặc tác giả bị lỗi chính tả, thiếu dấu, sai viết hoa tên riêng hoặc sai tên tác giả rõ ràng, hãy đề xuất bản chuẩn hóa (hasSuggestion = true). Nếu đã đúng và tự nhiên, đặt hasSuggestion = false.`,
-        config: {
-          systemInstruction:
-            'Bạn là thủ thư trường học thân thiện, chuyên chuẩn hóa tên sách thiếu nhi, văn học, khoa học và kỹ năng sống tại Việt Nam. Trả về JSON đúng schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              hasSuggestion: { type: Type.BOOLEAN },
-              suggestedTitle: { type: Type.STRING },
-              suggestedAuthor: { type: Type.STRING },
-              reason: { type: Type.STRING },
-            },
-            required: ['hasSuggestion', 'suggestedTitle', 'suggestedAuthor', 'reason'],
+Nếu tên sách hoặc tên tác giả bị sai chính tả, thiếu dấu, sai viết hoa tên riêng, gõ nhầm chữ hoặc sai tên tác giả của cuốn sách đó, hãy đặt hasSuggestion = true và đề xuất tên chuẩn xác nhất (kèm tên tác giả đúng nếu tác giả trống hoặc sai). Nếu đã hoàn toàn chính xác, đặt hasSuggestion = false.`,
+        systemInstruction:
+          'Bạn là thủ thư trường học thân thiện, chuyên sửa lỗi chính tả và chuẩn hóa tên sách & tác giả tại Việt Nam. Trả về JSON đúng schema, ngắn gọn.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            hasSuggestion: { type: Type.BOOLEAN },
+            suggestedTitle: { type: Type.STRING },
+            suggestedAuthor: { type: Type.STRING },
+            reason: { type: Type.STRING },
           },
+          required: ['hasSuggestion', 'suggestedTitle', 'suggestedAuthor', 'reason'],
         },
+        deadlineMs: 6500,
       });
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
@@ -102,106 +586,175 @@ Nếu tên sách hoặc tác giả bị lỗi chính tả, thiếu dấu, sai vi
     }
   });
 
-  // 2. AI Jigsaw Reading Comprehension Generator
+  // 2. Fast Cached AI "Giải Mã Cuốn Sách" Generator (< 3s target, 0s cached, 7s timeout guard)
   app.post('/api/puzzles/ai-generate', async (req: Request, res: Response) => {
+    const title = String(req.body?.title ?? '').trim().slice(0, 160);
+    const author = String(req.body?.author ?? '').trim().slice(0, 120);
+    const stage = Number(req.body?.stage ?? 1);
+    const difficultyName = String(req.body?.difficultyName ?? 'Dễ · Khởi hành').slice(0, 60);
+    const studentReflection = String(req.body?.studentReflection ?? '').trim().slice(0, 400);
+
+    if (!title) {
+      res.status(400).json({ error: 'Vui lòng cung cấp tên cuốn sách để tạo thử thách đọc hiểu.' });
+      return;
+    }
+
+    const cacheKey = normalizeBookKey(title);
+    const cachedHit = quizCache.get(cacheKey);
+    if (cachedHit) {
+      res.json({
+        bookThemeTag: cachedHit.bookThemeTag,
+        secretKeyword: cachedHit.secretKeyword,
+        keywordHint: cachedHit.keywordHint,
+        keywordExplanation: cachedHit.keywordExplanation,
+        illustrationEmoji: cachedHit.illustrationEmoji,
+        illustrationCaption: cachedHit.illustrationCaption,
+        pieces: cachedHit.pieces,
+        cached: true,
+        fallbackUsed: false,
+      });
+      return;
+    }
+
     try {
-      const title = String(req.body?.title ?? '').trim().slice(0, 160);
-      const author = String(req.body?.author ?? '').trim().slice(0, 120);
-      const stage = Number(req.body?.stage ?? 1);
-      const difficultyName = String(req.body?.difficultyName ?? 'Dễ · Khởi hành').slice(0, 60);
-      const studentReflection = String(req.body?.studentReflection ?? '').trim().slice(0, 500);
-
-      if (!title) {
-        res.status(400).json({ error: 'Vui lòng cung cấp tên cuốn sách để tạo thử thách đọc hiểu.' });
-        return;
-      }
-
       const ai = createGeminiClient();
-      const prompt = `Hãy tạo bộ thử thách giải đố đọc hiểu gồm đúng 4 mảnh ghép (4 câu hỏi trắc nghiệm 4 lựa chọn) và 1 từ khóa bí mật liên quan trực tiếp đến cuốn sách sau:
+      const prompt = `Tạo trò chơi "Giải Mã Cuốn Sách" (Vượt Chướng Ngại Vật) thật ngắn gọn, chuẩn xác cho cuốn sách:
 - Tên sách: "${title}"
 - Tác giả: "${author || 'Chưa rõ'}"
-- Cấp độ thử thách: Chặng ${stage} (${difficultyName})
-- Cảm nhận ban đầu của học sinh: "${studentReflection || 'Học sinh vừa hoàn thành cuốn sách'}"
+- Cấp độ: Chặng ${stage} (${difficultyName})
+- Cảm nhận học sinh: "${studentReflection || 'Vừa đọc xong sách'}"
 
-Yêu cầu quan trọng:
-1. Câu hỏi phải bằng tiếng Việt trong sáng, gần gũi với học sinh, kiểm tra thật sự việc học sinh có đọc và hiểu nội dung, nhân vật, chi tiết tiêu biểu hoặc thông điệp cốt lõi của cuốn sách.
-2. Nếu cuốn sách ít phổ biến hoặc là sách kỹ năng/truyện ngắn ít biết, hãy kết hợp kiến thức chuẩn xác về chủ đề/tác giả và khai thác tinh tế từ cảm nhận học sinh mà KHÔNG bịa đặt chi tiết sai lệch.
-3. Mỗi câu hỏi có đúng 4 phương án ngắn gọn, 1 đáp án đúng (correctIndex từ 0 đến 3) và 1 lời giải thích ngắn thân thiện (1-2 câu).
-4. Từ khóa bí mật (secretKeyword) là 1 từ hoặc cụm từ tiếng Việt ngắn gọn (4–16 ký tự không tính dấu cách, ví dụ: "LÒNG DŨNG CẢM", "DẾ MÈN", "TÌNH BẠN", "HOÀNG TỬ BÉ") đại diện cho linh hồn cuốn sách, kèm gợi ý (keywordHint) thú vị.`;
+Yêu cầu bắt buộc:
+1. secretKeyword: 1 từ khóa cốt lõi liên quan mật thiết đến nội dung/nhân vật/thông điệp cuốn sách, viết HOA tiếng Việt có dấu rõ ràng, độ dài từ 5 đến 12 chữ cái (không tính dấu cách), ví dụ: "TRƯỞNG THÀNH", "LÒNG DŨNG CẢM", "HOÀNG TỬ BÉ", "TÌNH BẠN".
+2. keywordHint: 1 câu gợi ý thông minh giúp đoán từ khóa (không lặp lại chữ trong từ khóa).
+3. keywordExplanation: 1-2 câu giải thích ý nghĩa sâu sắc của từ khóa với cuốn sách.
+4. illustrationEmoji: Đúng 2 hoặc 3 emoji biểu tượng đặc trưng nhất mô tả từ khóa và cuốn sách (ví dụ: "🦗🌿✨").
+5. illustrationCaption: Đúng 1 câu mô tả ngắn đầy hình ảnh về bức tranh bí mật ẩn sau 4 mảnh ghép.
+6. pieces: Đúng 4 câu hỏi trắc nghiệm ngắn gọn (id 1..4) kiểm tra mức độ đọc hiểu thực tế về cuốn sách (nhân vật, sự kiện, chi tiết đặc trưng, ý nghĩa). Mỗi câu có 4 phương án ngắn, 1 đáp án đúng (correctIndex 0-3) và explanation 1 câu.`;
 
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+      const response = await generateContentFastWithRetry(ai, {
         contents: prompt,
-        config: {
-          systemInstruction:
-            'Bạn là giáo viên ngôn ngữ và thủ thư sáng tạo cho dự án Hộ Chiếu Đọc Sách học đường. Luôn tạo câu hỏi rõ ràng, chuẩn xác, truyền cảm hứng đọc sách và trả về đúng JSON schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              bookThemeTag: {
-                type: Type.STRING,
-                description: 'Chủ đề ngắn của cuốn sách (2-4 từ tiếng Việt)',
-              },
-              secretKeyword: {
-                type: Type.STRING,
-                description: 'Từ khóa bí mật viết hoa bằng tiếng Việt có dấu (1-3 từ ngắn)',
-              },
-              keywordHint: {
-                type: Type.STRING,
-                description: 'Gợi ý giúp học sinh đoán từ khóa bí mật sau khi mở mảnh ghép',
-              },
-              pieces: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.INTEGER },
-                    pieceTitle: { type: Type.STRING },
-                    question: { type: Type.STRING },
-                    options: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    correctIndex: { type: Type.INTEGER },
-                    explanation: { type: Type.STRING },
+        systemInstruction:
+          'Bạn là thủ thư sáng tạo thiết kế game Giải Mã Cuốn Sách tốc độ cao cho học sinh Việt Nam. Trả về JSON súc tích, chuẩn xác, không dài dòng.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            bookThemeTag: { type: Type.STRING },
+            secretKeyword: { type: Type.STRING },
+            keywordHint: { type: Type.STRING },
+            keywordExplanation: { type: Type.STRING },
+            illustrationEmoji: { type: Type.STRING },
+            illustrationCaption: { type: Type.STRING },
+            pieces: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.INTEGER },
+                  pieceTitle: { type: Type.STRING },
+                  question: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
                   },
-                  required: ['id', 'pieceTitle', 'question', 'options', 'correctIndex', 'explanation'],
+                  correctIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING },
                 },
+                required: ['id', 'pieceTitle', 'question', 'options', 'correctIndex', 'explanation'],
               },
             },
-            required: ['bookThemeTag', 'secretKeyword', 'keywordHint', 'pieces'],
           },
+          required: [
+            'bookThemeTag',
+            'secretKeyword',
+            'keywordHint',
+            'keywordExplanation',
+            'illustrationEmoji',
+            'illustrationCaption',
+            'pieces',
+          ],
         },
+        deadlineMs: AI_PUZZLE_TIMEOUT_MS,
       });
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
-      if (!Array.isArray(parsed.pieces) || parsed.pieces.length === 0) {
-        res.status(502).json({ error: 'AI chưa tạo đủ mảnh ghép câu hỏi. Em vui lòng bấm thử lại nhé!' });
+      if (!Array.isArray(parsed.pieces) || parsed.pieces.length < 4) {
+        throw new Error('INCOMPLETE_PIECES');
+      }
+
+      const normalizedPieces: CachedQuizPiece[] = parsed.pieces
+        .slice(0, 4)
+        .map((piece: Record<string, unknown>, idx: number) => {
+          const opts = Array.isArray(piece.options) ? piece.options.slice(0, 4).map(String) : [];
+          while (opts.length < 4) opts.push(`Phương án ${opts.length + 1}`);
+          const rawIdx = Number(piece.correctIndex ?? 0);
+          const safeIdx = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < opts.length ? rawIdx : 0;
+          return {
+            id: idx + 1,
+            pieceTitle: String(piece.pieceTitle || `Mảnh ghép ${idx + 1}`),
+            question: String(piece.question || ''),
+            options: opts,
+            correctIndex: safeIdx,
+            explanation: String(piece.explanation || 'Rất tốt! Em đã nắm được ý chính của cuốn sách.'),
+          };
+        });
+
+      const rawKeyword = String(parsed.secretKeyword || 'TRI THỨC')
+        .replace(/[^\p{L}\s]/gu, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
+
+      const payload: CachedQuizPayload = {
+        bookThemeTag: String(parsed.bookThemeTag || 'Giải mã cuốn sách'),
+        secretKeyword: rawKeyword.length >= 4 ? rawKeyword : 'TRI THỨC',
+        keywordHint: String(
+          parsed.keywordHint || 'Thông điệp cốt lõi mà tác giả gửi gắm xuyên suốt cuốn sách.'
+        ),
+        keywordExplanation: String(
+          parsed.keywordExplanation ||
+            `Từ khóa này kết tinh tinh thần và bài học ý nghĩa nhất của tác phẩm "${title}".`
+        ),
+        illustrationEmoji: String(parsed.illustrationEmoji || '📖✨🌟').slice(0, 16),
+        illustrationCaption: String(
+          parsed.illustrationCaption || `Bức tranh biểu tượng cho hành trình trong "${title}".`
+        ),
+        pieces: normalizedPieces,
+        cachedAt: new Date().toISOString(),
+      };
+
+      quizCache.set(cacheKey, payload);
+      saveQuizCacheToDisk();
+
+      res.json({
+        bookThemeTag: payload.bookThemeTag,
+        secretKeyword: payload.secretKeyword,
+        keywordHint: payload.keywordHint,
+        keywordExplanation: payload.keywordExplanation,
+        illustrationEmoji: payload.illustrationEmoji,
+        illustrationCaption: payload.illustrationCaption,
+        pieces: payload.pieces,
+        cached: false,
+        fallbackUsed: false,
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error ?? '');
+      // On 7-second timeout or transient 503 overload, immediately serve backup puzzle so student never gets stuck!
+      if (
+        errMsg.startsWith('TIMEOUT:') ||
+        isRetryableOverloadError(error) ||
+        errMsg === 'INCOMPLETE_PIECES'
+      ) {
+        const backup = buildBackupPuzzle(title, author);
+        res.json({
+          ...backup,
+          cached: false,
+          fallbackUsed: true,
+        });
         return;
       }
 
-      const normalizedPieces = parsed.pieces.slice(0, 4).map((piece: Record<string, unknown>, idx: number) => {
-        const opts = Array.isArray(piece.options) ? piece.options.slice(0, 4).map(String) : [];
-        const rawIdx = Number(piece.correctIndex ?? 0);
-        const safeIdx = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < opts.length ? rawIdx : 0;
-        return {
-          id: idx + 1,
-          pieceTitle: String(piece.pieceTitle || `Mảnh ghép ${idx + 1}`),
-          question: String(piece.question || ''),
-          options: opts,
-          correctIndex: safeIdx,
-          explanation: String(piece.explanation || 'Rất tốt! Em đã nắm được ý chính của cuốn sách.'),
-        };
-      });
-
-      res.json({
-        bookThemeTag: String(parsed.bookThemeTag || 'Hành trình đọc sách'),
-        secretKeyword: String(parsed.secretKeyword || 'TRI THỨC').toUpperCase(),
-        keywordHint: String(parsed.keywordHint || 'Giá trị lớn nhất mà cuốn sách gửi gắm đến người đọc.'),
-        pieces: normalizedPieces,
-      });
-    } catch (error) {
       const { status, message } = getFriendlyError(error);
       res.status(status).json({ error: message });
     }
@@ -222,34 +775,32 @@ Yêu cầu quan trọng:
       const studentReflection = String(req.body?.studentReflection ?? '').trim().slice(0, 500);
       const favoriteQuote = String(req.body?.favoriteQuote ?? '').trim().slice(0, 300);
 
-      const passed = scorePercent >= passThresholdPercent;
+      const passed = keywordSolved || scorePercent >= passThresholdPercent;
 
       const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+      const response = await generateContentFastWithRetry(ai, {
         contents: `Học sinh "${studentName}" vừa hoàn thành thử thách đọc hiểu cho cuốn sách "${title}" (${author || 'chưa rõ tác giả'}) ở ${stageLabel}:
 - Kết quả mảnh ghép: ${correctCount}/${totalCount} câu đúng (${scorePercent}%, ngưỡng đạt: ${passThresholdPercent}%)
-- Giải mã từ khóa bí mật: ${keywordSolved ? 'Thành công (+thưởng)' : 'Chưa giải mã'}
+- Giải mã từ khóa bí mật: ${keywordSolved ? 'Thành công' : 'Chưa giải mã'}
 - Trích dẫn tâm đắc: "${favoriteQuote || 'Chưa ghi'}"
 - Cảm nhận của học sinh: "${studentReflection || 'Chưa ghi'}"
 - Trạng thái: ${passed ? 'ĐẠT - Đủ điều kiện đóng dấu Hộ chiếu đọc sách' : 'CHƯA ĐẠT - Khuyến khích đọc kỹ lại sách'}
 
 Hãy viết nhận xét ngắn gọn, ấm áp, khích lệ đúng tinh thần giáo dục học đường Việt Nam (2–3 câu cho phần nhận xét chính và 1 gợi ý đọc tiếp ngắn gọn).`,
-        config: {
-          systemInstruction:
-            'Bạn là cố vấn đọc sách AI của chương trình Hộ Chiếu Đọc Sách học đường. Giọng văn tích cực, gần gũi, trân trọng cảm nhận của học sinh. Trả về đúng JSON schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              feedbackTitle: { type: Type.STRING },
-              encouragement: { type: Type.STRING },
-              readingTip: { type: Type.STRING },
-              stampTitle: { type: Type.STRING },
-            },
-            required: ['feedbackTitle', 'encouragement', 'readingTip', 'stampTitle'],
+        systemInstruction:
+          'Bạn là cố vấn đọc sách AI của chương trình Hộ Chiếu Đọc Sách học đường. Giọng văn tích cực, gần gũi, trân trọng cảm nhận của học sinh. Trả về đúng JSON schema.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            feedbackTitle: { type: Type.STRING },
+            encouragement: { type: Type.STRING },
+            readingTip: { type: Type.STRING },
+            stampTitle: { type: Type.STRING },
           },
+          required: ['feedbackTitle', 'encouragement', 'readingTip', 'stampTitle'],
         },
+        deadlineMs: 7000,
       });
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
@@ -258,12 +809,12 @@ Hãy viết nhận xét ngắn gọn, ấm áp, khích lệ đúng tinh thần g
         scorePercent,
         feedbackTitle: String(
           parsed.feedbackTitle ||
-            (passed ? 'Chúc mừng em đã vượt qua thử thách!' : 'Em hãy đọc kỹ thêm một chút nhé!')
+            (passed ? 'Chúc mừng em đã giải mã thành công!' : 'Em hãy đọc kỹ thêm một chút nhé!')
         ),
         encouragement: String(
           parsed.encouragement ||
             (passed
-              ? 'Em đã nắm bắt rất tốt nội dung và tinh thần của cuốn sách. Con dấu đọc sách chính thức đã sẵn sàng lưu vào Hộ chiếu của em.'
+              ? 'Em đã nắm bắt rất tốt nội dung và tinh thần của cuốn sách. Con dấu đọc sách chính thức đã được lưu vào Hộ chiếu của em.'
               : 'Em đã có khởi đầu đáng khen. Hãy lật lại vài trang quan trọng để hiểu sâu hơn các chi tiết và thử chinh phục lại nhé!')
         ),
         readingTip: String(
@@ -308,11 +859,9 @@ Hãy viết nhận xét ngắn gọn, ấm áp, khích lệ đúng tinh thần g
       ];
 
       const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+      const response = await generateContentFastWithRetry(ai, {
         contents,
-        config: {
-          systemInstruction: `Bạn là "Robot AI Thông Minh" — người bạn đồng hành đọc sách thân thiện trong website Hộ Chiếu Đọc Sách (Reading Passport).
+        systemInstruction: `Bạn là "Robot AI Thông Minh" — người bạn đồng hành đọc sách thân thiện trong website Hộ Chiếu Đọc Sách (Reading Passport).
 Thông tin bạn đọc đang trò chuyện:
 - Học sinh: ${studentName}${className ? ` (Lớp ${className})` : ''}
 - Sở thích đọc: ${favoriteGenre || 'Khám phá nhiều thể loại'}
@@ -329,9 +878,7 @@ Website có 6 Tủ sách chính trong Book World:
 Nguyên tắc trả lời:
 - Trả lời bằng tiếng Việt trong sáng, ấm áp, gần gũi với học sinh, xưng "mình" hoặc "Robot AI" và gọi học sinh là "bạn" hoặc bằng tên riêng.
 - Độ dài vừa phải (3–6 câu hoặc danh sách ngắn gọn 3–4 gạch đầu dòng dễ đọc), không lan man.
-- Gợi ý sách phù hợp lứa tuổi, giúp tóm tắt nội dung hấp dẫn (không tiết lộ hết cái kết), hỗ trợ giải thích ý nghĩa sách, gợi ý cách viết cảm nhận hoặc tìm trích dẫn hay để Check-in Hộ Chiếu Đọc Sách.
-- Nếu học sinh hỏi ngoài sách vở nhưng mang tính học tập/khám phá tri thức, hãy trả lời ngắn gọn, chính xác và gắn kết khéo léo với niềm vui đọc sách.`,
-        },
+- Gợi ý sách phù hợp lứa tuổi, giúp tóm tắt nội dung hấp dẫn (không tiết lộ hết cái kết), hỗ trợ giải thích ý nghĩa sách, gợi ý cách viết cảm nhận hoặc tìm trích dẫn hay để Check-in Hộ Chiếu Đọc Sách.`,
       });
 
       const reply = (response.text ?? '').trim();
@@ -368,8 +915,7 @@ Nguyên tắc trả lời:
       }
 
       const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+      const response = await generateContentFastWithRetry(ai, {
         contents: [
           {
             role: 'user',
@@ -397,32 +943,30 @@ Với mỗi cuốn sách, trả về chính xác:
             ],
           },
         ],
-        config: {
-          systemInstruction:
-            'Bạn là thủ thư số chuyên đọc và số hóa danh mục sách PDF tiếng Việt cho thư viện trường học. Luôn trích xuất đầy đủ, chính xác từng đầu sách và trả về đúng JSON schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              books: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    author: { type: Type.STRING },
-                    publisher: { type: Type.STRING },
-                    year: { type: Type.STRING },
-                    pages: { type: Type.STRING },
-                    genre: { type: Type.STRING },
-                    summary: { type: Type.STRING },
-                  },
-                  required: ['title', 'author', 'publisher', 'year', 'pages', 'genre', 'summary'],
+        systemInstruction:
+          'Bạn là thủ thư số chuyên đọc và số hóa danh mục sách PDF tiếng Việt cho thư viện trường học. Luôn trích xuất đầy đủ, chính xác từng đầu sách và trả về đúng JSON schema.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            books: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  author: { type: Type.STRING },
+                  publisher: { type: Type.STRING },
+                  year: { type: Type.STRING },
+                  pages: { type: Type.STRING },
+                  genre: { type: Type.STRING },
+                  summary: { type: Type.STRING },
                 },
+                required: ['title', 'author', 'publisher', 'year', 'pages', 'genre', 'summary'],
               },
             },
-            required: ['books'],
           },
+          required: ['books'],
         },
       });
 

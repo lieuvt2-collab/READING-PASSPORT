@@ -1,5 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, BookOpenCheck, Compass, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpenCheck,
+  Shield,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
 import type { BookRecord, CitizenProfile, CitizenStats, LeaderboardData } from '../types/passport';
 import {
   getAllCitizens,
@@ -8,9 +15,10 @@ import {
   registerCitizen,
 } from '../data/passportStore';
 import { LeaderboardCard } from './LeaderboardCard';
+import { STAGE_BADGES } from './AchievementsView';
 
-const SKY_BACKDROP_IMG = '/src/assets/images/sky_canopy_backdrop_1796869421279.jpg';
-const PASSPORT_COVER_IMG = '/src/assets/images/passport_emblem_cover_1796868598327.jpg';
+const HERO_LIBRARY_IMG = '/src/assets/images/home_hero_library_1796892111996.jpg';
+const CASTLE_BOOK_IMG = '/src/assets/images/sidebar_castle_book_1796892114009.jpg';
 
 interface LoginPassportViewProps {
   leaderboardData: LeaderboardData;
@@ -22,6 +30,63 @@ interface LoginPassportViewProps {
   }) => void;
 }
 
+function LoginGoldenBookCrest() {
+  return (
+    <svg
+      viewBox="0 0 144 68"
+      className="w-[116px] h-[54px] drop-shadow-[0_6px_12px_rgba(3,18,48,0.55)]"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="loginBookGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFF7CC" />
+          <stop offset="55%" stopColor="#FACC15" />
+          <stop offset="100%" stopColor="#D97706" />
+        </linearGradient>
+        <linearGradient id="loginPageCream" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#FEF3C7" />
+        </linearGradient>
+      </defs>
+      {/* Left & Right Golden Laurel Wreaths */}
+      <path d="M26 54 C12 46, 10 30, 20 18" fill="none" stroke="#FACC15" strokeWidth="2.8" strokeLinecap="round" />
+      <ellipse cx="14" cy="40" rx="5" ry="2.5" transform="rotate(-38 14 40)" fill="#FDE047" />
+      <ellipse cx="13" cy="30" rx="4.8" ry="2.4" transform="rotate(-18 13 30)" fill="#FACC15" />
+      <ellipse cx="18" cy="49" rx="4.5" ry="2.3" transform="rotate(-55 18 49)" fill="#F59E0B" />
+
+      <path d="M118 54 C132 46, 134 30, 124 18" fill="none" stroke="#FACC15" strokeWidth="2.8" strokeLinecap="round" />
+      <ellipse cx="130" cy="40" rx="5" ry="2.5" transform="rotate(38 130 40)" fill="#FDE047" />
+      <ellipse cx="131" cy="30" rx="4.8" ry="2.4" transform="rotate(18 131 30)" fill="#FACC15" />
+      <ellipse cx="126" cy="49" rx="4.5" ry="2.3" transform="rotate(55 126 49)" fill="#F59E0B" />
+
+      {/* Sunburst glow & star */}
+      <ellipse cx="72" cy="36" rx="34" ry="20" fill="#FDE047" opacity="0.28" />
+      <polygon
+        points="72,4 74.5,10.5 81.5,11 76,15.4 77.6,22 72,18.2 66.4,22 68,15.4 62.5,11 69.5,10.5"
+        fill="#FEF08A"
+        stroke="#D97706"
+        strokeWidth="0.9"
+      />
+      {/* Open Golden Storybook */}
+      <path
+        d="M28 55 Q50 46 72 53 Q94 46 116 55 L110 34 Q92 27 72 34 Q52 27 34 34 Z"
+        fill="url(#loginBookGold)"
+        stroke="#B45309"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M33 50 Q52 42 72 49 Q92 42 111 50 L106 31 Q90 25 72 32 Q54 25 38 31 Z"
+        fill="url(#loginPageCream)"
+        stroke="#F59E0B"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <line x1="72" y1="32" x2="72" y2="49" stroke="#D97706" strokeWidth="2" />
+    </svg>
+  );
+}
+
 export function LoginPassportView({
   leaderboardData,
   onOpenAdmin,
@@ -30,8 +95,8 @@ export function LoginPassportView({
   const defaultSchoolYear = getCurrentSchoolYear();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [mobileSection, setMobileSection] = useState<'passport' | 'top5'>('passport');
-  const [coverFailed, setCoverFailed] = useState(false);
-  const [skyFailed, setSkyFailed] = useState(false);
+  const [heroFailed, setHeroFailed] = useState(false);
+  const [castleFailed, setCastleFailed] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [citizenId, setCitizenId] = useState('');
@@ -81,49 +146,35 @@ export function LoginPassportView({
   };
 
   return (
-    <div className="min-h-screen flex flex-col relative overflow-x-hidden bg-[#D9EEFD]">
-      {/* Matching Sunny Sky & Sunlit Leaves Backdrop */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        {!skyFailed && (
-          <img
-            src={SKY_BACKDROP_IMG}
-            alt="Nền trời xanh mây trắng Hộ Chiếu Đọc Sách"
-            referrerPolicy="no-referrer"
-            onError={() => setSkyFailed(true)}
-            className="w-full h-full object-cover object-top"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-b from-white/10 via-white/25 to-[#E8F4FD]/80" />
-      </div>
-
-      {/* Top Bar Contract: 3 zones strictly */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-sm border-b border-[#D5E7FA]">
+    <div className="min-h-screen flex flex-col relative overflow-x-hidden bg-gradient-to-b from-[#6CC4FA] via-[#98D8FD] to-[#C8EAFF]">
+      {/* Royal Blue Top Bar matching Dashboard Sidebar Palette */}
+      <header className="sticky top-0 z-30 bg-[#08307E]/95 backdrop-blur-md border-b border-sky-300/25 shadow-[0_6px_22px_rgba(4,22,68,0.28)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           <a
             href="#passport-entry"
-            className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#143772] whitespace-nowrap shrink-0"
+            className="font-display text-lg sm:text-xl font-extrabold tracking-wide bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent whitespace-nowrap shrink-0"
           >
             Hộ Chiếu Đọc Sách
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-700">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-sky-100">
             <a
               href="#passport-entry"
-              className="hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#FFE57F] transition-colors whitespace-nowrap shrink-0"
             >
               Mở Hộ chiếu
             </a>
             <a
               href="#top-readers"
-              className="hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#FFE57F] transition-colors whitespace-nowrap shrink-0"
             >
               Top 5 Reader
             </a>
             <a
               href="#journey-stages"
-              className="hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#FFE57F] transition-colors whitespace-nowrap shrink-0"
             >
-              4 Chặng Đọc
+              4 Chặng &amp; Huy hiệu
             </a>
             <button
               type="button"
@@ -131,7 +182,7 @@ export function LoginPassportView({
                 setMode('register');
                 setErrorMsg(null);
               }}
-              className="hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-[#FFE57F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Kích hoạt mới
             </button>
@@ -141,101 +192,158 @@ export function LoginPassportView({
             <button
               type="button"
               onClick={onOpenAdmin}
-              className="px-4 py-2 min-h-[40px] rounded-full bg-gradient-to-r from-[#2563EB] to-[#174099] text-white text-xs sm:text-sm font-bold hover:from-[#1D4ED8] hover:to-[#12347E] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              className="px-4 py-2 min-h-[40px] rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 text-[#0B224C] border border-[#FFFCE0] text-xs sm:text-sm font-display font-extrabold inline-flex items-center gap-1.5 shadow-[0_4px_14px_rgba(250,204,21,0.42)] transition-transform hover:scale-[1.03] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Quản trị
+              <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Quản trị</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      {/* Full-Width Illustrated Storybook Library Hero Banner matching reference mockup */}
+      <section className="relative w-full min-h-[215px] sm:min-h-[250px] lg:min-h-[275px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] flex items-center justify-center">
+        {!heroFailed && (
+          <img
+            src={HERO_LIBRARY_IMG}
+            alt="Hộ Chiếu Đọc Sách — The Reading Passport"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+          />
+        )}
+        {/* Measured central radial veil so typography pops with crisp legibility */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(ellipse_48%_90%_at_50%_46%,rgba(8,52,140,0.85)_0%,rgba(12,72,175,0.48)_58%,transparent_92%)] pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute bottom-0 inset-x-0 h-10 bg-gradient-to-t from-[#6CC4FA] to-transparent pointer-events-none"
+        />
+
+        <div className="relative z-10 px-4 py-6 text-center flex flex-col items-center max-w-2xl">
+          <div className="flex items-center justify-center gap-2 sm:gap-3">
+            <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
+            <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.72)]">
+              HỘ CHIẾU ĐỌC SÁCH
+            </h1>
+            <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
+          </div>
+
+          <div className="mt-2 px-6 sm:px-9 py-1 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
+            <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.14em] text-[#451A03]">
+              THE READING PASSPORT
+            </span>
+          </div>
+
+          <p className="mt-2.5 text-xs sm:text-sm lg:text-base font-display font-bold text-white drop-shadow-[0_2px_6px_rgba(4,22,68,0.7)]">
+            Hành trình đọc sách kỳ thú qua từng trang sách mở
+          </p>
+
+          <div className="mt-2 px-5 py-1 rounded-full bg-[#0A3A96]/65 backdrop-blur-xs border border-white/60 text-[11px] sm:text-xs font-display font-extrabold text-[#FFE57F] tracking-widest shadow-sm">
+            Explore &nbsp;·&nbsp; Read &nbsp;·&nbsp; Grow
+          </div>
+        </div>
+      </section>
+
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-10 space-y-6">
         {/* Mobile switch */}
-        <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/90 border border-[#CFE2FA]">
+        <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-full bg-[#08307E]/90 border border-white/40 shadow-md">
           <button
             type="button"
             onClick={() => setMobileSection('passport')}
-            className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-              mobileSection === 'passport' ? 'bg-[#1D4ED8] text-white' : 'text-slate-700'
+            className={`min-h-[40px] rounded-full text-xs font-display font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+              mobileSection === 'passport'
+                ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C]'
+                : 'text-white'
             }`}
           >
-            Hộ Chiếu Đọc Sách
+            Mở Hộ Chiếu
           </button>
           <button
             type="button"
             onClick={() => setMobileSection('top5')}
-            className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-              mobileSection === 'top5' ? 'bg-[#1D4ED8] text-white' : 'text-slate-700'
+            className={`min-h-[40px] rounded-full text-xs font-display font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+              mobileSection === 'top5'
+                ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C]'
+                : 'text-white'
             }`}
           >
             Top 5 Reader FSC
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
+        {/* Main Frosted Storybook Login Card + Top 5 Reader FSC */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <section
             id="passport-entry"
             className={`${mobileSection === 'passport' ? 'block' : 'hidden lg:block'} lg:col-span-8`}
           >
-            <div className="h-full rounded-[24px] overflow-hidden border border-white shadow-[0_12px_36px_rgba(18,58,128,0.14)] grid grid-cols-1 md:grid-cols-12">
-              {/* Left Cover Page */}
-              <div className="md:col-span-5 bg-gradient-to-b from-[#1A478E] via-[#133875] to-[#0D2554] text-white p-6 sm:p-7 flex flex-col justify-between">
-                <div className="space-y-5">
-                  <div className="space-y-1.5">
-                    <p className="font-mono text-xs tracking-wider text-[#FDE047]">
-                      READING PASSPORT · FPT SCHOOLS
+            <div className="h-full rounded-[28px] overflow-hidden border-[3px] border-white/95 shadow-[0_18px_46px_rgba(7,38,99,0.26)] grid grid-cols-1 md:grid-cols-12 bg-white">
+              {/* Left Royal Cobalt-Blue Storybook Passport Cover */}
+              <div className="md:col-span-5 bg-gradient-to-b from-[#08307E] via-[#0B429D] to-[#06225E] text-white pt-6 pb-0 flex flex-col justify-between relative overflow-hidden">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top,rgba(147,197,253,0.28),transparent_72%)]"
+                />
+
+                <div className="px-6 space-y-4 relative z-10 text-center flex flex-col items-center">
+                  <LoginGoldenBookCrest />
+
+                  <div className="space-y-1">
+                    <h2 className="font-display text-2xl font-extrabold leading-tight bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent">
+                      Sổ Hộ Chiếu
+                      <br />
+                      Công Dân Đọc Sách
+                    </h2>
+                    <p className="font-mono text-[11px] tracking-[0.16em] text-sky-100/90">
+                      NĂM HỌC {defaultSchoolYear}
                     </p>
-                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold leading-tight text-white">
-                      Hộ Chiếu Công Dân Đọc Sách
-                    </h1>
                   </div>
 
-                  <div className="rounded-2xl overflow-hidden border-2 border-[#FACC15]/45 bg-[#0F2050] aspect-square max-w-[210px] mx-auto shadow-lg">
-                    {!coverFailed ? (
-                      <img
-                        src={PASSPORT_COVER_IMG}
-                        alt="Biểu trưng Hộ Chiếu Đọc Sách dập nhũ vàng trên nền xanh hải quân"
-                        referrerPolicy="no-referrer"
-                        onError={() => setCoverFailed(true)}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-[#FDE047]">
-                        <Compass className="w-12 h-12 mb-2" aria-hidden="true" />
-                        <span className="font-display text-sm font-bold">Hộ Chiếu Đọc Sách</span>
-                      </div>
-                    )}
-                  </div>
+                  <p className="text-xs text-sky-100/90 leading-relaxed max-w-[240px]">
+                    Đăng nhập để bay cùng bản đồ 20 cuốn sách, giải mã từ khóa cùng AI, mở khóa 4 huy hiệu chặng và 20 mức Mini Game.
+                  </p>
                 </div>
 
-                <div className="pt-6 mt-6 border-t border-white/15 space-y-2 text-xs text-blue-100 leading-relaxed">
-                  <p>
-                    Khám phá Bản Đồ Đọc Sách 4 chặng (20 cuốn), check-in cảm xúc và nhận dấu xác nhận đọc hiểu cùng AI.
-                  </p>
-                  <p className="font-mono text-[11px] text-[#FDE047]">
-                    Năm học {defaultSchoolYear} · Explore · Read · Grow
-                  </p>
+                {/* Bottom Magical Open-Book Castle Artwork matching sidebar */}
+                <div className="relative mt-4 w-full h-[185px] overflow-hidden pointer-events-none select-none [mask-image:linear-gradient(to_bottom,transparent_0%,black_26%,black_100%)]">
+                  {!castleFailed ? (
+                    <img
+                      src={CASTLE_BOOK_IMG}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setCastleFailed(true)}
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[#FFE57F]/70">
+                      <Trophy className="w-12 h-12" aria-hidden="true" />
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Right Form Page */}
-              <div className="md:col-span-7 bg-white/98 p-6 sm:p-8 flex flex-col justify-between">
+              {/* Right Crisp White Storybook Login / Register Form */}
+              <div className="md:col-span-7 bg-white p-6 sm:p-8 flex flex-col justify-between">
                 <div className="space-y-5">
                   <div className="border-b border-slate-100 pb-4">
-                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#143772]">
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B2D73]">
                       {mode === 'login' ? 'Mở Hộ chiếu của bạn' : 'Kích hoạt Hộ chiếu mới'}
                     </h2>
-                    <p className="text-xs text-slate-600 mt-0.5">
+                    <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
                       {mode === 'login'
-                        ? 'Nhập Họ và tên cùng ID học sinh để mở bản đồ hành trình đọc sách.'
-                        : 'Điền thông tin học sinh để cấp sổ Hộ Chiếu Đọc Sách cá nhân.'}
+                        ? 'Nhập Họ và tên cùng Mã ID học sinh để cất cánh trên bản đồ đọc sách.'
+                        : 'Điền thông tin học sinh để tạo sổ Hộ Chiếu Đọc Sách cá nhân.'}
                     </p>
                   </div>
 
+                  {/* Royal Blue + Golden Glossy Segmented Tabs */}
                   <div
                     role="tablist"
                     aria-label="Chọn chế độ đăng nhập hoặc đăng ký"
-                    className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EEF5FF] border border-[#D4E6FA]"
+                    className="grid grid-cols-2 gap-1.5 p-1.5 rounded-full bg-[#0A3586] border border-[#1D4ED8]/40 shadow-inner"
                   >
                     <button
                       type="button"
@@ -245,10 +353,10 @@ export function LoginPassportView({
                         setMode('login');
                         setErrorMsg(null);
                       }}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[40px] px-3 py-1.5 rounded-full text-xs font-display font-extrabold transition-all whitespace-nowrap cursor-pointer ${
                         mode === 'login'
-                          ? 'bg-[#1D4ED8] text-white shadow-xs'
-                          : 'text-slate-700 hover:text-[#1D4ED8]'
+                          ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C] shadow-[0_3px_10px_rgba(250,204,21,0.45)]'
+                          : 'text-white/90 hover:text-[#FFE57F]'
                       }`}
                     >
                       Đã có tài khoản
@@ -261,10 +369,10 @@ export function LoginPassportView({
                         setMode('register');
                         setErrorMsg(null);
                       }}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[40px] px-3 py-1.5 rounded-full text-xs font-display font-extrabold transition-all whitespace-nowrap cursor-pointer ${
                         mode === 'register'
-                          ? 'bg-[#1D4ED8] text-white shadow-xs'
-                          : 'text-slate-700 hover:text-[#1D4ED8]'
+                          ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C] shadow-[0_3px_10px_rgba(250,204,21,0.45)]'
+                          : 'text-white/90 hover:text-[#FFE57F]'
                       }`}
                     >
                       Đăng ký Hộ chiếu mới
@@ -274,7 +382,7 @@ export function LoginPassportView({
                   {errorMsg && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2"
+                      className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 font-semibold flex items-start gap-2"
                     >
                       <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                       <span>{errorMsg}</span>
@@ -286,7 +394,7 @@ export function LoginPassportView({
                       <div>
                         <label
                           htmlFor="fullName"
-                          className="block text-xs font-bold text-slate-800"
+                          className="block text-xs font-bold text-[#0B2D73] mb-1"
                         >
                           Họ và tên
                         </label>
@@ -297,15 +405,15 @@ export function LoginPassportView({
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="Ví dụ: Hoàng Phúc Khang"
-                          className="passport-dotted-input w-full py-2 text-sm font-semibold text-[#143772] placeholder:text-slate-400"
+                          className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
                           <label
                             htmlFor="citizenId"
-                            className="block text-xs font-bold text-slate-800"
+                            className="block text-xs font-bold text-[#0B2D73] mb-1"
                           >
                             Mã ID học sinh
                           </label>
@@ -316,7 +424,7 @@ export function LoginPassportView({
                             value={citizenId}
                             onChange={(e) => setCitizenId(e.target.value)}
                             placeholder="Ví dụ: FHU20204"
-                            className="passport-dotted-input w-full py-2 font-mono text-sm font-semibold text-[#143772] uppercase placeholder:normal-case placeholder:font-sans placeholder:text-slate-400"
+                            className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 font-mono text-sm font-semibold text-[#0B224C] uppercase placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 transition-colors"
                           />
                         </div>
 
@@ -324,7 +432,7 @@ export function LoginPassportView({
                           <div>
                             <label
                               htmlFor="className"
-                              className="block text-xs font-bold text-slate-800"
+                              className="block text-xs font-bold text-[#0B2D73] mb-1"
                             >
                               Lớp học
                             </label>
@@ -335,7 +443,7 @@ export function LoginPassportView({
                               value={className}
                               onChange={(e) => setClassName(e.target.value)}
                               placeholder="Ví dụ: 6A5"
-                              className="passport-dotted-input w-full py-2 text-sm font-semibold text-[#143772] placeholder:text-slate-400"
+                              className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                             />
                           </div>
                         )}
@@ -343,11 +451,11 @@ export function LoginPassportView({
 
                       {mode === 'register' && (
                         <>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div>
                               <label
                                 htmlFor="nickname"
-                                className="block text-xs font-bold text-slate-800"
+                                className="block text-xs font-bold text-[#0B2D73] mb-1"
                               >
                                 Biệt danh đọc sách
                               </label>
@@ -358,14 +466,14 @@ export function LoginPassportView({
                                 value={nickname}
                                 onChange={(e) => setNickname(e.target.value)}
                                 placeholder="Ví dụ: Red"
-                                className="passport-dotted-input w-full py-2 text-sm font-semibold text-[#143772] placeholder:text-slate-400"
+                                className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                               />
                             </div>
 
                             <div>
                               <label
                                 htmlFor="schoolYear"
-                                className="block text-xs font-bold text-slate-800"
+                                className="block text-xs font-bold text-[#0B2D73] mb-1"
                               >
                                 Năm học
                               </label>
@@ -376,7 +484,7 @@ export function LoginPassportView({
                                 value={schoolYear}
                                 onChange={(e) => setSchoolYear(e.target.value)}
                                 placeholder={defaultSchoolYear}
-                                className="passport-dotted-input w-full py-2 font-mono text-sm font-semibold text-[#143772] placeholder:text-slate-400"
+                                className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 font-mono text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                               />
                             </div>
                           </div>
@@ -384,7 +492,7 @@ export function LoginPassportView({
                           <div>
                             <label
                               htmlFor="favoriteGenre"
-                              className="block text-xs font-bold text-slate-800"
+                              className="block text-xs font-bold text-[#0B2D73] mb-1"
                             >
                               Thể loại yêu thích
                             </label>
@@ -395,25 +503,25 @@ export function LoginPassportView({
                               value={favoriteGenre}
                               onChange={(e) => setFavoriteGenre(e.target.value)}
                               placeholder="Ví dụ: Truyện tranh, Văn học, Khoa học..."
-                              className="passport-dotted-input w-full py-2 text-sm font-semibold text-[#143772] placeholder:text-slate-400"
+                              className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                             />
                           </div>
                         </>
                       )}
                     </div>
 
-                    <div className="pt-2">
+                    <div className="pt-1">
                       <button
                         type="submit"
                         disabled={submitting}
-                        className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#174099] text-white font-bold text-sm hover:from-[#1D4ED8] hover:to-[#12347E] disabled:opacity-60 transition-all shadow-sm whitespace-nowrap cursor-pointer"
+                        className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 text-[#0B224C] border-2 border-[#D97706]/50 font-display font-extrabold text-sm sm:text-[15px] disabled:opacity-60 transition-all shadow-[0_8px_20px_rgba(245,158,11,0.38)] whitespace-nowrap cursor-pointer"
                       >
                         <span>
                           {submitting
-                            ? 'Đang kiểm tra...'
+                            ? 'Đang mở Hộ chiếu...'
                             : mode === 'register'
                               ? 'Kích hoạt & Vào Hộ chiếu'
-                              : 'Vào Hộ chiếu'}
+                              : 'Vào Hộ chiếu Đọc Sách'}
                         </span>
                         <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -424,7 +532,7 @@ export function LoginPassportView({
                 {/* 1-click instant demo passport entry */}
                 {mode === 'login' && sampleCitizens.length > 0 && (
                   <div className="pt-5 mt-5 border-t border-slate-100 space-y-2.5">
-                    <p className="text-xs font-semibold text-slate-600">
+                    <p className="text-xs font-bold text-[#0B2D73]">
                       Vào nhanh Hộ chiếu mẫu (bấm để mở ngay):
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -433,11 +541,11 @@ export function LoginPassportView({
                           key={c.citizenId}
                           type="button"
                           onClick={() => handleQuickEnter(c)}
-                          className="px-3.5 py-2 min-h-[38px] rounded-full border border-[#CFE2FA] bg-[#F5FAFF] hover:bg-[#E4F0FF] text-xs text-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                          className="px-3.5 py-2 min-h-[38px] rounded-full border border-[#B8D4F6] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-xs text-slate-800 transition-colors whitespace-nowrap cursor-pointer"
                         >
-                          <span className="font-bold text-[#143772]">{c.fullName}</span>
+                          <span className="font-bold text-[#0B2D73]">{c.fullName}</span>
                           <span className="text-slate-400 mx-1.5" aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px] text-[#1D4ED8] font-semibold">
+                          <span className="font-mono text-[11px] text-[#1D4ED8] font-bold">
                             {c.citizenId}
                           </span>
                         </button>
@@ -457,69 +565,92 @@ export function LoginPassportView({
           </aside>
         </div>
 
-        {/* 4 Stages Strip matching Image 2's 4 Islands */}
+        {/* 4 Stages & Collectible Badges Strip (Clean Chặng 1–4 without removed subtitle names) */}
         <section
           id="journey-stages"
-          className="bg-white/95 rounded-[24px] border border-white shadow-[0_8px_24px_rgba(18,58,128,0.08)] p-6 sm:p-7"
+          className="bg-white/95 rounded-[28px] border-[3px] border-white/95 shadow-[0_14px_36px_rgba(7,38,99,0.18)] p-6 sm:p-7"
         >
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-100">
             <div>
-              <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#143772]">
-                4 Chặng trên Bản Đồ Đọc Sách — Reading Map
+              <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B2D73]">
+                4 Chặng Hành Trình &amp; Bộ Huy Hiệu Vàng
               </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Mỗi cuốn sách vượt qua bài giải đố AI sẽ mở khóa một điểm dừng mới và đưa máy bay tiến gần hơn đến Cúp Finish.
+              <p className="mt-1 text-xs sm:text-sm text-slate-600">
+                Mỗi cuốn sách hoàn thành sẽ đưa máy bay tiến sang ô số mới trên Reading Map và mở khóa huy hiệu khi hết chặng.
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs text-slate-600 shrink-0 font-semibold">
+            <div className="flex items-center gap-4 text-xs text-[#0B2D73] shrink-0 font-bold">
               <span className="inline-flex items-center gap-1.5">
-                <BookOpenCheck className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
-                Kiểm tra 4 mảnh ghép AI
+                <BookOpenCheck className="w-4 h-4 text-[#1D4ED8]" aria-hidden="true" />
+                Giải mã 4 mảnh ghép AI
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[#D97706]" aria-hidden="true" />
-                Vượt 20 cuốn tặng ★ vàng
+                5 mức Mini Game / chặng
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-5">
-            {[
-              {
-                index: '01',
-                title: 'Chặng 1 · Khám phá thế giới',
-                meta: 'Cuốn 1–5 · Ngưỡng đạt 50%',
-                desc: 'Khởi hành cùng quả địa cầu tri thức, làm quen với thói quen check-in cảm xúc và lưu trích dẫn hay.',
-              },
-              {
-                index: '02',
-                title: 'Chặng 2 · Vươn tới tri thức',
-                meta: 'Cuốn 6–10 · Ngưỡng đạt 60%',
-                desc: 'Mở rộng tủ sách từ văn học đến khoa học, rèn kỹ năng nắm bắt chi tiết nhân vật và cốt truyện.',
-              },
-              {
-                index: '03',
-                title: 'Chặng 3 · Lan tỏa cảm hứng',
-                meta: 'Cuốn 11–15 · Ngưỡng đạt 70%',
-                desc: 'Đào sâu thông điệp nhân văn của từng tác phẩm, giải mã từ khóa ẩn và chia sẻ góc nhìn riêng.',
-              },
-              {
-                index: '04',
-                title: 'Chặng 4 · Chinh phục ước mơ',
-                meta: 'Cuốn 16–20+ · Ngưỡng đạt 75%',
-                desc: 'Tiến vào lâu đài ước mơ, cán đích Cúp Finish và tích lũy thêm sao vàng thưởng cho mỗi cuốn vượt mốc.',
-              },
-            ].map((item) => (
-              <div key={item.index} className="space-y-1.5">
-                <p className="font-mono text-xs font-bold text-[#D97706]">{item.index}.</p>
-                <h3 className="font-display text-base font-bold text-[#143772]">{item.title}</h3>
-                <p className="font-mono text-xs text-slate-500">{item.meta}</p>
-                <p className="text-xs text-slate-600 leading-relaxed pt-1">{item.desc}</p>
-              </div>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-5">
+            {STAGE_BADGES.map((badge, idx) => {
+              const thresholds = [50, 60, 70, 75];
+              return (
+                <div
+                  key={badge.stage}
+                  className="rounded-2xl border border-[#DCEBFA] bg-gradient-to-b from-[#F8FBFF] to-white p-4 flex flex-col items-center text-center gap-2.5"
+                >
+                  <div className="w-20 h-20 rounded-full p-1 bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#D97706] shadow-md">
+                    <img
+                      src={badge.imageUrl}
+                      alt={badge.badgeTitle}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <h3 className="font-display text-base font-extrabold text-[#0B2D73]">
+                      {badge.stageLabel}
+                    </h3>
+                    <p className="font-mono text-[11px] font-bold text-[#1D4ED8] tabular-nums">
+                      {badge.rangeLabel} · Ngưỡng {thresholds[idx]}%
+                    </p>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">{badge.motto}</p>
+                </div>
+              );
+            })}
           </div>
         </section>
       </main>
+
+      {/* Sunlit rolling green meadow horizon matching Dashboard Home */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none mt-auto relative z-10 w-full h-14 sm:h-16 overflow-hidden -mt-4"
+      >
+        <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="w-full h-full block">
+          <defs>
+            <linearGradient id="loginMeadowBack" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#84CC16" />
+              <stop offset="100%" stopColor="#16A34A" />
+            </linearGradient>
+            <linearGradient id="loginMeadowFront" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#A3E635" />
+              <stop offset="55%" stopColor="#4ADE80" />
+              <stop offset="100%" stopColor="#15803D" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,78 C240,18 460,26 720,70 C980,114 1210,16 1440,56 L1440,120 L0,120 Z"
+            fill="url(#loginMeadowBack)"
+            opacity="0.88"
+          />
+          <path
+            d="M0,96 C280,52 540,110 860,72 C1120,42 1280,68 1440,48 L1440,120 L0,120 Z"
+            fill="url(#loginMeadowFront)"
+          />
+        </svg>
+      </div>
     </div>
   );
 }
