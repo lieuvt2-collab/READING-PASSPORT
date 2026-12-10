@@ -15,7 +15,6 @@ import {
   computeTopRecommendedBooks,
   getCitizenBundle,
   getLibraryLinks,
-  getSavedSessionCitizenId,
   recordConfirmedBook,
   saveSessionCitizenId,
   updateCitizenAvatar,
@@ -26,6 +25,8 @@ import { DashboardView } from './components/DashboardView';
 import { QuizPuzzleView } from './components/QuizPuzzleView';
 import { AdminModal } from './components/AdminModal';
 import { STAGE_BADGES, type StageBadgeDefinition } from './components/AchievementsView';
+import { MusicToggleButton } from './components/MusicToggleButton';
+import { ambientMusic } from './utils/ambientMusic';
 
 type ActiveScreen = 'login' | 'dashboard' | 'quiz';
 
@@ -92,20 +93,10 @@ export default function App() {
     [citizen?.citizenId, refreshGlobalAggregates]
   );
 
-  // Restore saved session on mount (or open default demo passport on first visit)
+  // Always open on the Login page first and start gentle reading ambiance
   useEffect(() => {
-    const savedId = getSavedSessionCitizenId();
-    const targetId = savedId ?? 'FHU20204';
-    const bundle = getCitizenBundle(targetId);
-    if (bundle) {
-      setCitizen(bundle.citizen);
-      setStats(bundle.stats);
-      setBooks(bundle.books);
-      setScreen('dashboard');
-    } else if (savedId) {
-      saveSessionCitizenId(null);
-    }
     refreshGlobalAggregates();
+    ambientMusic.initAutoplay();
   }, [refreshGlobalAggregates]);
 
   const handleLoginSuccess = (payload: {
@@ -540,6 +531,8 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Floating music toggle on Dashboard / Quiz / Inspect views (Login has its toggle in the sticky header) */}
+      {(inspectedBundle || screen !== 'login') && <MusicToggleButton variant="floating" />}
     </>
   );
 }

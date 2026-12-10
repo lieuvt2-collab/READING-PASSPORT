@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -26,26 +26,17 @@ import type { LibraryLinks } from '../types/passport';
 import {
   addSchoolRosterStudent,
   buildCsvReport,
-  changeAdminPassword,
-  clearAdminSession,
   computeCitizenStats,
   deleteCitizenAccount,
-  getAdminEmails,
-  getAdminSessionEmail,
   getAllBooks,
   getAllCitizens,
   getCurrentSchoolYear,
   getMonthWindow,
-  getPrimaryAdminEmail,
   getSchoolRoster,
-  getViewerEmails,
   getYearWindow,
-  hasAdminPassword,
-  loginAdminWithPassword,
+  purgeLegacyClientAdminStorage,
   removeSchoolRosterStudent,
-  saveAdminEmails,
   saveLibraryLinks,
-  saveViewerEmails,
 } from '../data/passportStore';
 import { AvatarStamp } from './AvatarStamp';
 import { BOOK_SHELVES, type BookShelfId } from '../data/bookWorldData';
@@ -121,11 +112,16 @@ export function AdminModal({
   const adminBookCoverRef = useRef<HTMLInputElement>(null);
   const adminPdfCatalogRef = useRef<HTMLInputElement>(null);
 
-  // Admin email + password login & first-email claim state
-  const [sessionEmail, setSessionEmail] = useState<string | null>(() => getAdminSessionEmail());
-  const [primaryAdminEmail, setPrimaryAdminEmail] = useState<string | null>(() =>
-    getPrimaryAdminEmail()
-  );
+  // Server-verified Admin Bearer session (held strictly in React memory, never in browser storage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [activeRole, setActiveRole] = useState<'admin' | 'viewer'>('admin');
+  const [isPrimaryAdmin, setIsPrimaryAdmin] = useState(false);
+  const [configuredViaEnv, setConfiguredViaEnv] = useState(false);
+  const [isFirstAdminSetup, setIsFirstAdminSetup] = useState(false);
+  const [needsInvitedPasswordSetup, setNeedsInvitedPasswordSetup] = useState(false);
+  const [authStatusLoading, setAuthStatusLoading] = useState(false);
+
   const [loginEmailInput, setLoginEmailInput] = useState('');
   const [loginPasswordInput, setLoginPasswordInput] = useState('');
   const [loginConfirmPassword, setLoginConfirmPassword] = useState('');
@@ -138,13 +134,66 @@ export function AdminModal({
   const [curPwInput, setCurPwInput] = useState('');
   const [newPwInput, setNewPwInput] = useState('');
   const [confirmNewPwInput, setConfirmNewPwInput] = useState('');
+  const [changePwBusy, setChangePwBusy] = useState(false);
   const [changePwErr, setChangePwErr] = useState<string | null>(null);
 
-  // Role management forms
+  // Role management forms (backed by server)
   const [adminEmailInput, setAdminEmailInput] = useState('');
   const [viewerEmailInput, setViewerEmailInput] = useState('');
-  const [adminEmails, setAdminEmails] = useState<string[]>(() => getAdminEmails());
-  const [viewerEmails, setViewerEmails] = useState<string[]>(() => getViewerEmails());
+  const [adminEmails, setAdminEmails] = useState<string[]>([]);
+  const [viewerEmails, setViewerEmails] = useState<string[]>([]);
+
+  // Purge any legacy client-side admin storage keys once
+  useEffect(() => {
+    purgeLegacyClientAdminStorage();
+  }, []);
+
+  // Refresh auth status from server whenever the Admin modal opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+
+    const loadStatus = async () => {
+      setAuthStatusLoading(true);
+      try {
+        if (adminToken) {
+          const meRes = await fetch('/api/admin/auth/me', {
+            headers: { Authorization: `Bearer ${adminToken}` },
+          });
+          if (!cancelled && meRes.ok) {
+            const data = await meRes.json();
+            setSessionEmail(data.email ?? null);
+            setActiveRole(data.role === 'viewer' ? 'viewer' : 'admin');
+            setIsPrimaryAdmin(Boolean(data.isPrimary));
+            setConfiguredViaEnv(Boolean(data.configuredViaEnv));
+            setAdminEmails(Array.isArray(data.adminEmails) ? data.adminEmails : []);
+            setViewerEmails(Array.isArray(data.viewerEmails) ? data.viewerEmails : []);
+            return;
+          }
+          if (!cancelled) {
+            setAdminToken(null);
+            setSessionEmail(null);
+          }
+        }
+
+        const statusRes = await fetch('/api/admin/auth/status');
+        if (!cancelled && statusRes.ok) {
+          const st = await statusRes.json();
+          setIsFirstAdminSetup(Boolean(st.isFirstSetup));
+          setConfiguredViaEnv(Boolean(st.configuredViaEnv));
+        }
+      } catch {
+        // Keep current state on transient error
+      } finally {
+        if (!cancelled) setAuthStatusLoading(false);
+      }
+    };
+
+    void loadStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, adminToken]);
 
   const citizens = useMemo(() => {
     void refreshTick;
@@ -163,57 +212,62 @@ export function AdminModal({
 
   if (!open) return null;
 
-  const isSessionAdmin =
-    Boolean(sessionEmail) &&
-    (sessionEmail === primaryAdminEmail || adminEmails.includes(sessionEmail ?? ''));
-  const isSessionViewer =
-    Boolean(sessionEmail) && !isSessionAdmin && viewerEmails.includes(sessionEmail ?? '');
-  const isAuthenticated = isSessionAdmin || isSessionViewer;
-  const activeRole: 'admin' | 'viewer' = isSessionAdmin ? 'admin' : 'viewer';
-
-  const normalizedTypedEmail = loginEmailInput.trim().toLowerCase();
-  const isFirstAdminSetup = !primaryAdminEmail && adminEmails.length === 0;
-  const isTypedAuthorizedWithoutPassword =
-    !isFirstAdminSetup &&
-    Boolean(normalizedTypedEmail) &&
-    (normalizedTypedEmail === primaryAdminEmail ||
-      adminEmails.includes(normalizedTypedEmail) ||
-      viewerEmails.includes(normalizedTypedEmail)) &&
-    !hasAdminPassword(normalizedTypedEmail);
-  const needsPasswordCreation = isFirstAdminSetup || isTypedAuthorizedWithoutPassword;
+  const isAuthenticated = Boolean(adminToken && sessionEmail);
+  const needsPasswordCreation = isFirstAdminSetup || needsInvitedPasswordSetup;
 
   const handleAdminEmailLogin = async (e: FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     setLoginBusy(true);
     try {
-      const result = await loginAdminWithPassword(
-        loginEmailInput,
-        loginPasswordInput,
-        needsPasswordCreation ? loginConfirmPassword : undefined
-      );
-      setSessionEmail(result.email);
-      setPrimaryAdminEmail(getPrimaryAdminEmail());
-      setAdminEmails(getAdminEmails());
-      setViewerEmails(getViewerEmails());
+      const payload: Record<string, string> = {
+        email: loginEmailInput.trim(),
+        password: loginPasswordInput,
+      };
+      if (needsPasswordCreation) {
+        payload.confirmPassword = loginConfirmPassword;
+      }
+
+      const res = await fetch('/api/admin/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        if (data.needsPasswordSetup) {
+          setNeedsInvitedPasswordSetup(true);
+        }
+        throw new Error(data.error || 'Email hoặc mật khẩu quản trị chưa chính xác.');
+      }
+
+      setAdminToken(data.token);
+      setSessionEmail(data.email);
+      setActiveRole(data.role === 'viewer' ? 'viewer' : 'admin');
+      setIsPrimaryAdmin(Boolean(data.isPrimary));
+      setConfiguredViaEnv(Boolean(data.configuredViaEnv));
+      setIsFirstAdminSetup(false);
+      setNeedsInvitedPasswordSetup(false);
+      setAdminEmails(Array.isArray(data.adminEmails) ? data.adminEmails : []);
+      setViewerEmails(Array.isArray(data.viewerEmails) ? data.viewerEmails : []);
       setLoginEmailInput('');
       setLoginPasswordInput('');
       setLoginConfirmPassword('');
       setShowPassword(false);
       setTab('stats');
-      if (result.isFirstClaim) {
+
+      if (data.isFirstClaim) {
         setActionBanner(
-          `Đã lưu "${result.email}" làm Email Quản trị viên gốc kèm mật khẩu bảo vệ!`
+          `Đã thiết lập "${data.email}" làm Email Quản trị viên gốc kèm mật khẩu bảo vệ trên máy chủ!`
         );
-      } else if (result.passwordCreated) {
-        setActionBanner(
-          `Đã tạo mật khẩu và đăng nhập thành công (${result.email}).`
-        );
+      } else if (data.passwordCreated) {
+        setActionBanner(`Đã tạo mật khẩu và đăng nhập thành công (${data.email}).`);
       } else {
         setActionBanner(
-          result.role === 'admin'
-            ? `Đăng nhập Quản trị viên thành công (${result.email}).`
-            : `Đăng nhập chế độ Người xem báo cáo (${result.email}).`
+          data.role === 'admin'
+            ? `Đăng nhập Quản trị viên thành công (${data.email}).`
+            : `Đăng nhập chế độ Người xem báo cáo (${data.email}).`
         );
       }
     } catch (err) {
@@ -223,22 +277,52 @@ export function AdminModal({
     }
   };
 
-  const handleAdminLogout = () => {
-    clearAdminSession();
+  const handleAdminLogout = async () => {
+    const tokenToRevoke = adminToken;
+    setAdminToken(null);
     setSessionEmail(null);
+    setIsPrimaryAdmin(false);
+    setNeedsInvitedPasswordSetup(false);
     setLoginPasswordInput('');
     setLoginConfirmPassword('');
     setShowChangePw(false);
     setLoginError(null);
     setActionBanner(null);
+
+    if (tokenToRevoke) {
+      try {
+        await fetch('/api/admin/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tokenToRevoke}` },
+        });
+      } catch {
+        // Non-fatal
+      }
+    }
   };
 
   const handleSubmitChangePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (!sessionEmail) return;
+    if (!adminToken || !sessionEmail) return;
     setChangePwErr(null);
+    setChangePwBusy(true);
     try {
-      await changeAdminPassword(sessionEmail, curPwInput, newPwInput, confirmNewPwInput);
+      const res = await fetch('/api/admin/auth/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          currentPassword: curPwInput,
+          newPassword: newPwInput,
+          confirmNewPassword: confirmNewPwInput,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể đổi mật khẩu quản trị.');
+      }
       setCurPwInput('');
       setNewPwInput('');
       setConfirmNewPwInput('');
@@ -246,6 +330,8 @@ export function AdminModal({
       flashBanner('Đã cập nhật mật khẩu Quản trị viên thành công!');
     } catch (err) {
       setChangePwErr(err instanceof Error ? err.message : 'Không thể đổi mật khẩu.');
+    } finally {
+      setChangePwBusy(false);
     }
   };
 
@@ -510,7 +596,10 @@ export function AdminModal({
       const shelfTitle = BOOK_SHELVES.find((s) => s.id === adminUploadShelf)?.title ?? 'Thư viện';
       const resp = await fetch('/api/ai/parse-book-catalog-pdf', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        },
         body: JSON.stringify({ pdfBase64, fileName: file.name, shelfTitle }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -544,35 +633,63 @@ export function AdminModal({
     flashBanner('Đã gỡ đầu sách tải lên khỏi Thư viện Book World.');
   };
 
+  const persistRolesOnServer = async (nextAdmins: string[], nextViewers: string[], successMsg: string) => {
+    if (!adminToken) return;
+    try {
+      const res = await fetch('/api/admin/auth/roles', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          adminEmails: nextAdmins,
+          viewerEmails: nextViewers,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể cập nhật phân quyền trên máy chủ.');
+      }
+      setAdminEmails(Array.isArray(data.adminEmails) ? data.adminEmails : nextAdmins);
+      setViewerEmails(Array.isArray(data.viewerEmails) ? data.viewerEmails : nextViewers);
+      flashBanner(successMsg);
+    } catch (err) {
+      flashBanner(err instanceof Error ? err.message : 'Lỗi cập nhật phân quyền.');
+    }
+  };
+
   const handleAddAdminEmail = (e: FormEvent) => {
     e.preventDefault();
     const clean = adminEmailInput.trim().toLowerCase();
     if (!clean || !clean.includes('@')) return;
-    const next = saveAdminEmails([...adminEmails, clean]);
-    setAdminEmails(next);
     setAdminEmailInput('');
-    flashBanner(`Đã cấp quyền Admin cho ${clean}.`);
+    void persistRolesOnServer([...adminEmails, clean], viewerEmails, `Đã cấp quyền Admin cho ${clean}.`);
   };
 
   const handleRemoveAdminEmail = (email: string) => {
-    if (email === primaryAdminEmail || adminEmails.length <= 1) return;
-    const next = saveAdminEmails(adminEmails.filter((e) => e !== email));
-    setAdminEmails(next);
+    if (adminEmails.length <= 1 || email === adminEmails[0]) return;
+    void persistRolesOnServer(
+      adminEmails.filter((e) => e !== email),
+      viewerEmails,
+      `Đã thu hồi quyền Admin của ${email}.`
+    );
   };
 
   const handleAddViewerEmail = (e: FormEvent) => {
     e.preventDefault();
     const clean = viewerEmailInput.trim().toLowerCase();
     if (!clean || !clean.includes('@')) return;
-    const next = saveViewerEmails([...viewerEmails, clean]);
-    setViewerEmails(next);
     setViewerEmailInput('');
-    flashBanner(`Đã cấp quyền Người xem cho ${clean}.`);
+    void persistRolesOnServer(adminEmails, [...viewerEmails, clean], `Đã cấp quyền Người xem cho ${clean}.`);
   };
 
   const handleRemoveViewerEmail = (email: string) => {
-    const next = saveViewerEmails(viewerEmails.filter((e) => e !== email));
-    setViewerEmails(next);
+    void persistRolesOnServer(
+      adminEmails,
+      viewerEmails.filter((e) => e !== email),
+      `Đã thu hồi quyền Người xem của ${email}.`
+    );
   };
 
   const allTabs: {
@@ -623,43 +740,38 @@ export function AdminModal({
 
         {/* Scrollable Content */}
         {!isAuthenticated ? (
-          <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-8 sm:py-10 flex items-center justify-center bg-[#F8FAFC]">
+          <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-8 sm:py-10 flex items-center justify-center bg-gradient-to-b from-[#EAF4FF] via-[#F4F9FF] to-[#FFFFFF]">
             <form
               onSubmit={handleAdminEmailLogin}
-              className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-7 space-y-4"
+              className="w-full max-w-md bg-white rounded-[26px] border-2 border-[#BFDBFE] shadow-[0_18px_42px_rgba(11,45,115,0.14)] p-6 sm:p-8 space-y-4"
             >
               <div className="space-y-1.5 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-[#EEF4FF] border border-[#D4E3FA] text-[#1D3E8A] flex items-center justify-center mx-auto">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#08307E] to-[#1D4ED8] text-[#FFE57F] shadow-md flex items-center justify-center mx-auto">
                   <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <h3 className="font-display text-xl font-extrabold text-[#0F244D]">
+                <h3 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B2D73]">
                   {isFirstAdminSetup
                     ? 'Thiết lập Tài khoản Quản Trị Đầu Tiên'
-                    : isTypedAuthorizedWithoutPassword
-                      ? 'Thiết lập Mật khẩu Quản Trị'
+                    : needsInvitedPasswordSetup
+                      ? 'Kích hoạt Mật khẩu Quản Trị'
                       : 'Đăng nhập Trang Quản Trị'}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   {isFirstAdminSetup
-                    ? 'Email đầu tiên đăng nhập vào trang quản trị sẽ tự động trở thành Email Quản trị viên gốc cùng mật khẩu bạn thiết lập.'
-                    : 'Nhập email quản trị viên và mật khẩu để truy cập bảng điều khiển quản trị.'}
+                    ? 'Nhập Email và tạo Mật khẩu để thiết lập tài khoản Quản trị viên gốc.'
+                    : 'Nhập Email quản trị và Mật khẩu để truy cập bảng điều khiển.'}
                 </p>
               </div>
 
-              {isFirstAdminSetup ? (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-[#143772] leading-relaxed">
-                  <strong>Mail đầu tiên là Quản trị viên:</strong> Sau khi tạo tài khoản gốc, chỉ email này và các tài khoản được bạn phân quyền mới có thể đăng nhập bằng mật khẩu.
-                </div>
-              ) : (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                  Email Quản trị viên gốc:{' '}
-                  <strong className="font-mono text-[#0F244D]">{primaryAdminEmail}</strong>
+              {isFirstAdminSetup && !authStatusLoading && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-xs text-[#0B2D73] leading-relaxed">
+                  <strong>Thiết lập lần đầu:</strong> Tài khoản đầu tiên sẽ trở thành Quản trị viên gốc và được bảo vệ bằng mật khẩu mã hóa trên máy chủ.
                 </div>
               )}
 
-              {isTypedAuthorizedWithoutPassword && (
+              {needsInvitedPasswordSetup && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
-                  Tài khoản <strong>{normalizedTypedEmail}</strong> chưa thiết lập mật khẩu. Hãy tạo mật khẩu mới (từ 6 ký tự) bên dưới để đăng nhập.
+                  Tài khoản <strong>{loginEmailInput.trim().toLowerCase()}</strong> lần đầu đăng nhập. Vui lòng nhập thêm ô <strong>Xác nhận mật khẩu</strong> bên dưới để lưu mật khẩu của bạn.
                 </div>
               )}
 
@@ -674,45 +786,50 @@ export function AdminModal({
               )}
 
               <div className="space-y-1.5">
-                <label htmlFor="admin-login-email" className="block text-xs font-bold text-slate-700">
+                <label htmlFor="admin-login-email" className="block text-xs font-bold text-[#0B2D73]">
                   Email quản trị viên
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <Mail className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   <input
                     id="admin-login-email"
                     type="email"
                     required
                     autoFocus
+                    autoComplete="username"
                     value={loginEmailInput}
-                    onChange={(e) => setLoginEmailInput(e.target.value)}
-                    placeholder="Ví dụ: giaovien@fptschools.edu.vn"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                    onChange={(e) => {
+                      setLoginEmailInput(e.target.value);
+                      if (needsInvitedPasswordSetup) setNeedsInvitedPasswordSetup(false);
+                    }}
+                    placeholder="Ví dụ: quantri@truonghoc.edu.vn"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB] transition-colors"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="admin-login-password" className="block text-xs font-bold text-slate-700">
+                <label htmlFor="admin-login-password" className="block text-xs font-bold text-[#0B2D73]">
                   {needsPasswordCreation ? 'Tạo mật khẩu quản trị (tối thiểu 6 ký tự)' : 'Mật khẩu'}
                 </label>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <KeyRound className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   <input
                     id="admin-login-password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength={6}
+                    autoComplete={needsPasswordCreation ? 'new-password' : 'current-password'}
                     value={loginPasswordInput}
                     onChange={(e) => setLoginPasswordInput(e.target.value)}
-                    placeholder={needsPasswordCreation ? 'Nhập mật khẩu mới...' : 'Nhập mật khẩu quản trị...'}
-                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                    placeholder={needsPasswordCreation ? 'Nhập mật khẩu mới (≥ 6 ký tự)...' : 'Nhập mật khẩu quản trị...'}
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB] transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((s) => !s)}
                     aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-[#0B2D73] cursor-pointer"
                   >
                     {showPassword ? (
                       <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -725,7 +842,7 @@ export function AdminModal({
 
               {needsPasswordCreation && (
                 <div className="space-y-1.5">
-                  <label htmlFor="admin-login-confirm" className="block text-xs font-bold text-slate-700">
+                  <label htmlFor="admin-login-confirm" className="block text-xs font-bold text-[#0B2D73]">
                     Xác nhận mật khẩu
                   </label>
                   <input
@@ -733,25 +850,28 @@ export function AdminModal({
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength={6}
+                    autoComplete="new-password"
                     value={loginConfirmPassword}
                     onChange={(e) => setLoginConfirmPassword(e.target.value)}
                     placeholder="Nhập lại mật khẩu để xác nhận..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D3E8A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB] transition-colors"
                   />
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={loginBusy}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#1D3E8A] hover:bg-[#152F6E] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                disabled={loginBusy || authStatusLoading}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 disabled:opacity-60 text-[#0B224C] border border-[#D97706]/40 shadow-[0_8px_18px_rgba(245,158,11,0.34)] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <span>
-                  {isFirstAdminSetup
-                    ? 'Lưu Admin gốc & Đăng nhập'
-                    : isTypedAuthorizedWithoutPassword
-                      ? 'Lưu mật khẩu & Đăng nhập'
-                      : 'Đăng nhập Quản trị'}
+                  {loginBusy
+                    ? 'Đang xác thực...'
+                    : isFirstAdminSetup
+                      ? 'Lưu Admin gốc & Đăng nhập'
+                      : needsInvitedPasswordSetup
+                        ? 'Lưu mật khẩu & Đăng nhập'
+                        : 'Đăng nhập Quản trị'}
                 </span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -759,14 +879,14 @@ export function AdminModal({
           </div>
         ) : (
         <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-5">
-          {/* Session Info + Live Inline Metrics + 4 Action Buttons */}
+          {/* Session Info + Live Inline Metrics + Action Buttons */}
           <div className="pb-5 border-b border-slate-200 space-y-3">
             <div className="space-y-1.5 text-xs sm:text-sm">
               <p className="text-slate-600">
                 Đang đăng nhập (
                 {activeRole === 'viewer'
                   ? 'Người xem'
-                  : sessionEmail === primaryAdminEmail
+                  : isPrimaryAdmin
                     ? 'Admin gốc'
                     : 'Admin'}
                 ):{' '}
@@ -826,21 +946,23 @@ export function AdminModal({
                 <span>Xuất Excel Đầy đủ (3 hạng)</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowChangePw((s) => !s);
-                  setChangePwErr(null);
-                }}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <KeyRound className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                <span>Đổi mật khẩu</span>
-              </button>
+              {!(configuredViaEnv && isPrimaryAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChangePw((s) => !s);
+                    setChangePwErr(null);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                  <span>Đổi mật khẩu</span>
+                </button>
+              )}
 
               <button
                 type="button"
-                onClick={handleAdminLogout}
+                onClick={() => void handleAdminLogout()}
                 className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition-colors cursor-pointer"
               >
                 Đăng xuất
@@ -889,9 +1011,10 @@ export function AdminModal({
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="px-3.5 py-1.5 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] text-white text-xs font-bold cursor-pointer"
+                    disabled={changePwBusy}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                   >
-                    Lưu mật khẩu mới
+                    {changePwBusy ? 'Đang lưu...' : 'Lưu mật khẩu mới'}
                   </button>
                   <button
                     type="button"
@@ -1587,8 +1710,8 @@ export function AdminModal({
               </form>
 
               <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                {adminEmails.map((email) => {
-                  const isPrimary = email === primaryAdminEmail;
+                {adminEmails.map((email, index) => {
+                  const isPrimary = index === 0;
                   return (
                     <div key={email} className="px-4 py-3 flex items-center justify-between gap-3">
                       <div>
@@ -1596,14 +1719,14 @@ export function AdminModal({
                           {email}
                           {isPrimary && (
                             <span className="ml-2 text-xs font-bold text-[#1D3E8A]">
-                              · Admin gốc (Email đầu tiên)
+                              · Admin gốc
                             </span>
                           )}
                         </p>
                         <p className="text-xs text-slate-500">
                           {isPrimary
-                            ? 'Tài khoản quản trị gốc được lưu từ lần đăng nhập đầu tiên'
-                            : 'Toàn quyền quản trị hệ thống'}
+                            ? 'Tài khoản quản trị gốc được bảo vệ trên máy chủ'
+                            : 'Toàn quyền quản trị hệ thống (đăng nhập bằng Email & Mật khẩu)'}
                         </p>
                       </div>
                       {!isPrimary && adminEmails.length > 1 && (

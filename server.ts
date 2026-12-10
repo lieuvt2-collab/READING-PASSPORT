@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -13,9 +14,230 @@ const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const QUIZ_CACHE_FILE = path.resolve(__dirname, '.quiz-cache.json');
+const ADMIN_AUTH_STORE_FILE = path.resolve(__dirname, '.admin-auth-store.json');
+const ADMIN_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 const AI_PUZZLE_TIMEOUT_MS = 7000;
 const RETRY_DELAY_MS = 2000;
 const MAX_RETRIES = 3;
+
+interface AdminPasswordRecord {
+  salt: string;
+  hash: string;
+}
+
+interface AdminAuthStore {
+  primaryAdminEmail: string | null;
+  adminEmails: string[];
+  viewerEmails: string[];
+  passwordHashes: Record<string, AdminPasswordRecord>;
+}
+
+interface VerifiedAdminSession {
+  email: string;
+  role: 'admin' | 'viewer';
+  isPrimary: boolean;
+  jti: string;
+}
+
+const revokedTokenJtis = new Set<string>();
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function normalizeEmail(raw: unknown): string {
+  return String(raw ?? '').trim().toLowerCase().slice(0, 160);
+}
+
+function getEnvAdminCredentials(): { email: string; password: string } | null {
+  const email = normalizeEmail(process.env.ADMIN_EMAIL);
+  const password = String(process.env.ADMIN_PASSWORD ?? '');
+  if (email && EMAIL_REGEX.test(email) && password.length >= 6) {
+    return { email, password };
+  }
+  return null;
+}
+
+function timingSafeEqualStrings(a: string, b: string): boolean {
+  const digestA = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(a).digest();
+  const digestB = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(b).digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+function hashPasswordScrypt(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPasswordScrypt(password: string, salt: string, expectedHash: string): boolean {
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+let adminAuthStore: AdminAuthStore = {
+  primaryAdminEmail: null,
+  adminEmails: [],
+  viewerEmails: [],
+  passwordHashes: {},
+};
+
+function loadAdminAuthStore() {
+  try {
+    if (!fs.existsSync(ADMIN_AUTH_STORE_FILE)) return;
+    const raw = fs.readFileSync(ADMIN_AUTH_STORE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<AdminAuthStore>;
+    const primary = parsed.primaryAdminEmail ? normalizeEmail(parsed.primaryAdminEmail) : null;
+    const admins = Array.isArray(parsed.adminEmails)
+      ? Array.from(new Set(parsed.adminEmails.map(normalizeEmail).filter((e) => EMAIL_REGEX.test(e))))
+      : [];
+    if (primary && !admins.includes(primary)) admins.unshift(primary);
+    const viewers = Array.isArray(parsed.viewerEmails)
+      ? Array.from(
+          new Set(
+            parsed.viewerEmails
+              .map(normalizeEmail)
+              .filter((e) => EMAIL_REGEX.test(e) && !admins.includes(e))
+          )
+        )
+      : [];
+    const passwordHashes: Record<string, AdminPasswordRecord> = {};
+    if (parsed.passwordHashes && typeof parsed.passwordHashes === 'object') {
+      for (const [k, v] of Object.entries(parsed.passwordHashes)) {
+        const cleanEmail = normalizeEmail(k);
+        if (
+          cleanEmail &&
+          v &&
+          typeof v.salt === 'string' &&
+          typeof v.hash === 'string' &&
+          v.salt.length >= 16 &&
+          v.hash.length >= 64
+        ) {
+          passwordHashes[cleanEmail] = { salt: v.salt, hash: v.hash };
+        }
+      }
+    }
+    adminAuthStore = {
+      primaryAdminEmail: primary,
+      adminEmails: admins,
+      viewerEmails: viewers,
+      passwordHashes,
+    };
+  } catch {
+    // Keep clean in-memory store if unreadable
+  }
+}
+
+function saveAdminAuthStore() {
+  try {
+    fs.writeFileSync(ADMIN_AUTH_STORE_FILE, JSON.stringify(adminAuthStore, null, 2), {
+      encoding: 'utf-8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal persistence error; in-memory state remains active
+  }
+}
+
+loadAdminAuthStore();
+
+function getEffectiveAdminLists(): {
+  primaryAdminEmail: string | null;
+  adminEmails: string[];
+  viewerEmails: string[];
+  configuredViaEnv: boolean;
+} {
+  const envAdmin = getEnvAdminCredentials();
+  const primary = envAdmin?.email ?? adminAuthStore.primaryAdminEmail;
+  const admins = Array.from(
+    new Set([
+      ...(primary ? [primary] : []),
+      ...adminAuthStore.adminEmails,
+    ])
+  );
+  const viewers = adminAuthStore.viewerEmails.filter((e) => !admins.includes(e));
+  return {
+    primaryAdminEmail: primary,
+    adminEmails: admins,
+    viewerEmails: viewers,
+    configuredViaEnv: Boolean(envAdmin),
+  };
+}
+
+function issueAdminToken(email: string, role: 'admin' | 'viewer'): string {
+  const payload = {
+    email,
+    role,
+    jti: crypto.randomBytes(16).toString('hex'),
+    exp: Date.now() + ADMIN_TOKEN_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+function verifyAdminBearer(req: Request): VerifiedAdminSession | null {
+  const header = String(req.headers.authorization ?? '');
+  if (!header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  if (!timingSafeEqualStrings(sigB64, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as {
+      email?: string;
+      role?: string;
+      jti?: string;
+      exp?: number;
+    };
+    if (!parsed.email || !parsed.jti || !parsed.exp || Date.now() > parsed.exp) return null;
+    if (revokedTokenJtis.has(parsed.jti)) return null;
+
+    const email = normalizeEmail(parsed.email);
+    const lists = getEffectiveAdminLists();
+    const isAdmin = lists.adminEmails.includes(email);
+    const isViewer = !isAdmin && lists.viewerEmails.includes(email);
+    if (!isAdmin && !isViewer) return null;
+
+    return {
+      email,
+      role: isAdmin ? 'admin' : 'viewer',
+      isPrimary: email === lists.primaryAdminEmail,
+      jti: parsed.jti,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function requireAdminAuth(
+  req: Request,
+  res: Response,
+  requiredRole: 'admin' | 'any' = 'any'
+): VerifiedAdminSession | null {
+  const session = verifyAdminBearer(req);
+  if (!session) {
+    res.status(401).json({ error: 'Phiên quản trị đã hết hạn hoặc chưa đăng nhập. Vui lòng đăng nhập lại.' });
+    return null;
+  }
+  if (requiredRole === 'admin' && session.role !== 'admin') {
+    res.status(403).json({ error: 'Tài khoản Người xem không có quyền thực hiện thao tác quản trị này.' });
+    return null;
+  }
+  return session;
+}
 
 interface CachedQuizPiece {
   id: number;
@@ -545,6 +767,246 @@ async function startServer() {
     res.json({ ok: true, cachedBooks: quizCache.size });
   });
 
+  // ==================== ADMIN AUTHENTICATION (SERVER-SIDE EMAIL + SCRYPT PASSWORD) ====================
+  app.get('/api/admin/auth/status', (_req: Request, res: Response) => {
+    const lists = getEffectiveAdminLists();
+    const isFirstSetup = !lists.configuredViaEnv && !lists.primaryAdminEmail && lists.adminEmails.length === 0;
+    res.json({
+      isFirstSetup,
+      configuredViaEnv: lists.configuredViaEnv,
+    });
+  });
+
+  app.post('/api/admin/auth/login', (req: Request, res: Response) => {
+    const email = normalizeEmail(req.body?.email);
+    const password = String(req.body?.password ?? '');
+    const confirmPassword =
+      req.body?.confirmPassword !== undefined ? String(req.body.confirmPassword) : undefined;
+
+    if (!EMAIL_REGEX.test(email)) {
+      res.status(400).json({ error: 'Vui lòng nhập địa chỉ email hợp lệ (ví dụ: giaovien@fptschools.edu.vn).' });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'Mật khẩu quản trị phải có từ 6 đến 128 ký tự.' });
+      return;
+    }
+
+    const envAdmin = getEnvAdminCredentials();
+    const lists = getEffectiveAdminLists();
+
+    // Priority 1: Configured environment-variable Admin always takes precedence
+    if (envAdmin && timingSafeEqualStrings(email, envAdmin.email)) {
+      if (!timingSafeEqualStrings(password, envAdmin.password)) {
+        res.status(401).json({ error: 'Email hoặc mật khẩu quản trị chưa chính xác.' });
+        return;
+      }
+      const token = issueAdminToken(email, 'admin');
+      res.json({
+        token,
+        email,
+        role: 'admin',
+        isPrimary: true,
+        isFirstClaim: false,
+        passwordCreated: false,
+        configuredViaEnv: true,
+        adminEmails: lists.adminEmails,
+        viewerEmails: lists.viewerEmails,
+      });
+      return;
+    }
+
+    // Priority 2: First-run inline Admin bootstrap (only when no env admin and no claimed admin yet)
+    const isFirstSetup = !envAdmin && !adminAuthStore.primaryAdminEmail && adminAuthStore.adminEmails.length === 0;
+    if (isFirstSetup) {
+      if (!confirmPassword || password !== confirmPassword) {
+        res.status(400).json({ error: 'Mật khẩu xác nhận chưa khớp. Vui lòng kiểm tra lại.' });
+        return;
+      }
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashPasswordScrypt(password, salt);
+      adminAuthStore.primaryAdminEmail = email;
+      adminAuthStore.adminEmails = [email];
+      adminAuthStore.passwordHashes[email] = { salt, hash };
+      saveAdminAuthStore();
+
+      const updated = getEffectiveAdminLists();
+      const token = issueAdminToken(email, 'admin');
+      res.json({
+        token,
+        email,
+        role: 'admin',
+        isPrimary: true,
+        isFirstClaim: true,
+        passwordCreated: true,
+        configuredViaEnv: false,
+        adminEmails: updated.adminEmails,
+        viewerEmails: updated.viewerEmails,
+      });
+      return;
+    }
+
+    // Priority 3: Authorized Admin or Viewer login
+    const isAdmin = lists.adminEmails.includes(email);
+    const isViewer = !isAdmin && lists.viewerEmails.includes(email);
+    if (!isAdmin && !isViewer) {
+      res.status(401).json({ error: 'Email hoặc mật khẩu quản trị chưa chính xác.' });
+      return;
+    }
+
+    const role: 'admin' | 'viewer' = isAdmin ? 'admin' : 'viewer';
+    const record = adminAuthStore.passwordHashes[email];
+
+    // Newly invited admin/viewer setting their initial password on first login
+    if (!record) {
+      if (confirmPassword === undefined) {
+        res.status(409).json({
+          needsPasswordSetup: true,
+          error: 'Tài khoản mới được phân quyền — vui lòng nhập thêm Xác nhận mật khẩu để kích hoạt mật khẩu lần đầu.',
+        });
+        return;
+      }
+      if (password !== confirmPassword) {
+        res.status(400).json({ error: 'Mật khẩu xác nhận chưa khớp. Vui lòng nhập lại.' });
+        return;
+      }
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashPasswordScrypt(password, salt);
+      adminAuthStore.passwordHashes[email] = { salt, hash };
+      saveAdminAuthStore();
+
+      const token = issueAdminToken(email, role);
+      res.json({
+        token,
+        email,
+        role,
+        isPrimary: email === lists.primaryAdminEmail,
+        isFirstClaim: false,
+        passwordCreated: true,
+        configuredViaEnv: lists.configuredViaEnv,
+        adminEmails: lists.adminEmails,
+        viewerEmails: lists.viewerEmails,
+      });
+      return;
+    }
+
+    if (!verifyPasswordScrypt(password, record.salt, record.hash)) {
+      res.status(401).json({ error: 'Email hoặc mật khẩu quản trị chưa chính xác.' });
+      return;
+    }
+
+    const token = issueAdminToken(email, role);
+    res.json({
+      token,
+      email,
+      role,
+      isPrimary: email === lists.primaryAdminEmail,
+      isFirstClaim: false,
+      passwordCreated: false,
+      configuredViaEnv: lists.configuredViaEnv,
+      adminEmails: lists.adminEmails,
+      viewerEmails: lists.viewerEmails,
+    });
+  });
+
+  app.get('/api/admin/auth/me', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'any');
+    if (!session) return;
+    const lists = getEffectiveAdminLists();
+    res.json({
+      email: session.email,
+      role: session.role,
+      isPrimary: session.isPrimary,
+      configuredViaEnv: lists.configuredViaEnv,
+      adminEmails: lists.adminEmails,
+      viewerEmails: lists.viewerEmails,
+    });
+  });
+
+  app.post('/api/admin/auth/change-password', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'any');
+    if (!session) return;
+
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    const newPassword = String(req.body?.newPassword ?? '');
+    const confirmNewPassword = String(req.body?.confirmNewPassword ?? '');
+
+    const envAdmin = getEnvAdminCredentials();
+    if (envAdmin && timingSafeEqualStrings(session.email, envAdmin.email)) {
+      res.status(400).json({
+        error: 'Tài khoản quản trị gốc đang dùng cấu hình ADMIN_PASSWORD trong Settings > Secrets. Vui lòng đổi mật khẩu trực tiếp tại mục Secrets.',
+      });
+      return;
+    }
+
+    const existing = adminAuthStore.passwordHashes[session.email];
+    if (!existing || !verifyPasswordScrypt(currentPassword, existing.salt, existing.hash)) {
+      res.status(401).json({ error: 'Mật khẩu hiện tại chưa chính xác.' });
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'Mật khẩu mới phải có từ 6 đến 128 ký tự.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      res.status(400).json({ error: 'Mật khẩu mới và xác nhận mật khẩu chưa khớp.' });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    adminAuthStore.passwordHashes[session.email] = {
+      salt,
+      hash: hashPasswordScrypt(newPassword, salt),
+    };
+    saveAdminAuthStore();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/auth/roles', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'admin');
+    if (!session) return;
+
+    const lists = getEffectiveAdminLists();
+    const rawAdmins: unknown[] = Array.isArray(req.body?.adminEmails)
+      ? req.body.adminEmails
+      : lists.adminEmails;
+    const rawViewers: unknown[] = Array.isArray(req.body?.viewerEmails)
+      ? req.body.viewerEmails
+      : lists.viewerEmails;
+
+    const cleanAdmins: string[] = Array.from(
+      new Set<string>([
+        ...(lists.primaryAdminEmail ? [lists.primaryAdminEmail] : []),
+        ...rawAdmins.map((v) => normalizeEmail(v)).filter((e) => EMAIL_REGEX.test(e)),
+      ])
+    );
+    const cleanViewers: string[] = Array.from(
+      new Set<string>(
+        rawViewers
+          .map((v) => normalizeEmail(v))
+          .filter((e) => EMAIL_REGEX.test(e) && !cleanAdmins.includes(e))
+      )
+    );
+
+    adminAuthStore.adminEmails = cleanAdmins;
+    adminAuthStore.viewerEmails = cleanViewers;
+    saveAdminAuthStore();
+
+    const updated = getEffectiveAdminLists();
+    res.json({
+      adminEmails: updated.adminEmails,
+      viewerEmails: updated.viewerEmails,
+    });
+  });
+
+  app.post('/api/admin/auth/logout', (req: Request, res: Response) => {
+    const session = verifyAdminBearer(req);
+    if (session) {
+      revokedTokenJtis.add(session.jti);
+    }
+    res.json({ ok: true });
+  });
+
   // 1. AI Spellcheck for Book Title & Author (fast, low-latency with fallback)
   app.post('/api/books/spellcheck', async (req: Request, res: Response) => {
     try {
@@ -894,8 +1356,10 @@ Nguyên tắc trả lời:
     }
   });
 
-  // 5. AI PDF Book / Catalog Extractor (extracts 1 or many books from an uploaded PDF)
+  // 5. AI PDF Book / Catalog Extractor (Admin-only protected route)
   app.post('/api/ai/parse-book-catalog-pdf', async (req: Request, res: Response) => {
+    const adminSession = requireAdminAuth(req, res, 'admin');
+    if (!adminSession) return;
     try {
       const rawBase64 = String(req.body?.pdfBase64 ?? '').trim();
       const fileName = String(req.body?.fileName ?? 'danh_muc_sach.pdf').slice(0, 180);

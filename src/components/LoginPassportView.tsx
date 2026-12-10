@@ -16,6 +16,7 @@ import {
 } from '../data/passportStore';
 import { LeaderboardCard } from './LeaderboardCard';
 import { STAGE_BADGES } from './AchievementsView';
+import { MusicToggleButton } from './MusicToggleButton';
 
 const HERO_LIBRARY_IMG = '/src/assets/images/home_hero_library_1796892111996.jpg';
 const CASTLE_BOOK_IMG = '/src/assets/images/sidebar_castle_book_1796892114009.jpg';
@@ -188,7 +189,8 @@ export function LoginPassportView({
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <MusicToggleButton variant="header" />
             <button
               type="button"
               onClick={onOpenAdmin}
