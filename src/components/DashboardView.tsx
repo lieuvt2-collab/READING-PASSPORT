@@ -25,8 +25,15 @@ import type {
   LeaderboardData,
   LibraryLinks,
   RecommendedBook,
+  StudentGender,
 } from '../types/passport';
-import { DEFAULT_READER_PORTRAIT, getMoodById } from '../data/passportStore';
+import {
+  DEFAULT_READER_PORTRAIT,
+  getDefaultPortraitForGender,
+  getHeroBannerForGender,
+  getMoodById,
+  resolveCitizenGender,
+} from '../data/passportStore';
 import { AvatarStamp } from './AvatarStamp';
 import { JourneyMap } from './JourneyMap';
 import { CheckInForm } from './CheckInForm';
@@ -36,6 +43,7 @@ import { EditProfileModal } from './EditProfileModal';
 import { BookWorldView } from './BookWorldView';
 import { AiCompanionModal } from './AiCompanionModal';
 import { MiniGameView } from './MiniGameView';
+import { MusicToggleButton } from './MusicToggleButton';
 import {
   BookStackLargeIcon,
   CheckInPinIcon,
@@ -47,7 +55,6 @@ import {
 } from './StorybookIcons';
 
 const SIDEBAR_CASTLE_BOOK_IMG = '/src/assets/images/sidebar_castle_book_1796892114009.jpg';
-const HOME_HERO_LIBRARY_IMG = '/src/assets/images/home_hero_library_1796892111996.jpg';
 const SKY_CANOPY_IMG = '/src/assets/images/sky_canopy_backdrop_1796869421279.jpg';
 
 const NAV_3D_ICONS: Record<SidebarView, string> = {
@@ -79,6 +86,7 @@ interface DashboardViewProps {
     schoolYear: string;
     nickname: string;
     favoriteGenre: string;
+    gender?: StudentGender;
   }) => void;
   onUpdateAvatar: (payload: { avatarStamp: AvatarStampId; avatarPhoto: string | null }) => void;
   onBackToAdmin?: () => void;
@@ -329,8 +337,23 @@ export function DashboardView({
       })
     : 'Chưa có';
 
+  const studentGender = resolveCitizenGender(citizen);
+  const heroBannerImg = getHeroBannerForGender(studentGender);
   const avatarPhotoToShow =
-    citizen.avatarPhoto || (citizen.avatarStamp === 'book' ? DEFAULT_READER_PORTRAIT : undefined);
+    citizen.avatarPhoto && citizen.avatarPhoto !== DEFAULT_READER_PORTRAIT
+      ? citizen.avatarPhoto
+      : getDefaultPortraitForGender(studentGender);
+
+  const handleQuickSwitchGender = (nextGender: StudentGender) => {
+    if (nextGender === studentGender || isAdminInspect) return;
+    onUpdateProfile({
+      className: citizen.className,
+      schoolYear: citizen.schoolYear,
+      nickname: citizen.nickname,
+      favoriteGenre: citizen.favoriteGenre,
+      gender: nextGender,
+    });
+  };
 
   const sidebarContent = (
     <div className="h-full flex flex-col justify-between bg-gradient-to-b from-[#08307E] via-[#0B429D] to-[#06225E] text-white pt-4 pb-0 select-none overflow-y-auto relative border-r border-sky-300/25">
@@ -619,6 +642,44 @@ export function DashboardView({
                         <span>Thêm ảnh đại diện</span>
                       </button>
 
+                      {/* Nam / Nữ interface & avatar switch positioned right after Avatar */}
+                      <div
+                        role="group"
+                        aria-label="Chọn giao diện Nam hoặc Nữ"
+                        className="inline-flex items-center p-0.5 rounded-full bg-[#EFF6FF] border border-[#B8D4F6] shadow-2xs"
+                      >
+                        <button
+                          type="button"
+                          disabled={isAdminInspect}
+                          onClick={() => handleQuickSwitchGender('male')}
+                          aria-pressed={studentGender === 'male'}
+                          className={`px-3 py-1 min-h-[30px] rounded-full text-xs font-display font-extrabold transition-all whitespace-nowrap ${
+                            isAdminInspect ? 'cursor-default' : 'cursor-pointer'
+                          } ${
+                            studentGender === 'male'
+                              ? 'bg-[#1D4ED8] text-white shadow-xs'
+                              : 'text-[#0D3478] hover:bg-white/80'
+                          }`}
+                        >
+                          Nam
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isAdminInspect}
+                          onClick={() => handleQuickSwitchGender('female')}
+                          aria-pressed={studentGender === 'female'}
+                          className={`px-3 py-1 min-h-[30px] rounded-full text-xs font-display font-extrabold transition-all whitespace-nowrap ${
+                            isAdminInspect ? 'cursor-default' : 'cursor-pointer'
+                          } ${
+                            studentGender === 'female'
+                              ? 'bg-[#DB2777] text-white shadow-xs'
+                              : 'text-[#0D3478] hover:bg-white/80'
+                          }`}
+                        >
+                          Nữ
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         onClick={() => setEditOpen(true)}
@@ -711,10 +772,14 @@ export function DashboardView({
             {/* Illustrated Library Hero Banner matching reference image */}
             <section className="relative w-full min-h-[210px] sm:min-h-[245px] lg:min-h-[270px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] -mt-10 pt-10 flex items-center justify-center">
               <img
-                src={HOME_HERO_LIBRARY_IMG}
-                alt="Hộ Chiếu Đọc Sách — The Reading Passport"
+                src={heroBannerImg}
+                alt={
+                  studentGender === 'female'
+                    ? 'Hộ Chiếu Đọc Sách — Giao diện bạn đọc Nữ'
+                    : 'Hộ Chiếu Đọc Sách — Giao diện bạn đọc Nam'
+                }
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none transition-opacity duration-300"
               />
               {/* Soft royal-blue central veil so typography pops with razor-sharp contrast */}
               <div
@@ -762,6 +827,9 @@ export function DashboardView({
                 onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
                 onOpenMiniGame={() => handleSelectNav('minigame')}
               />
+              <div className="mt-3 flex justify-center sm:justify-end">
+                <MusicToggleButton variant="inline" />
+              </div>
             </div>
 
             {/* Sunlit rolling green meadow horizon at bottom edge matching storybook reference */}
@@ -801,13 +869,18 @@ export function DashboardView({
           <div className="relative z-20 flex-1 max-w-[1260px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
             {activeView === 'passport' && (
               <div className="space-y-4">
-                <JourneyMap
-                  stats={stats}
-                  books={books}
-                  seamless={false}
-                  onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
-                  onOpenMiniGame={() => handleSelectNav('minigame')}
-                />
+                <div>
+                  <JourneyMap
+                    stats={stats}
+                    books={books}
+                    seamless={false}
+                    onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
+                    onOpenMiniGame={() => handleSelectNav('minigame')}
+                  />
+                  <div className="mt-3 flex justify-center sm:justify-end">
+                    <MusicToggleButton variant="inline" />
+                  </div>
+                </div>
 
                 <section className="bg-white/95 rounded-[24px] border border-[#DCEBFA] shadow-sm p-5 sm:p-6 space-y-5">
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1056,7 +1129,7 @@ export function DashboardView({
         open={avatarOpen}
         fullName={citizen.fullName}
         currentStamp={citizen.avatarStamp}
-        currentPhotoUrl={citizen.avatarPhoto}
+        currentPhotoUrl={avatarPhotoToShow}
         onClose={() => setAvatarOpen(false)}
         onSaveAvatar={onUpdateAvatar}
       />

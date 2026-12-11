@@ -291,6 +291,7 @@ export function CheckInForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
   const lastCheckedKeyRef = useRef('');
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const runSpellcheck = async (silent: boolean) => {
     const cleanTitle = title.trim();
@@ -353,13 +354,15 @@ export function CheckInForm({
     e.preventDefault();
     setFormError(null);
     if (!title.trim()) {
-      setFormError('Vui lòng nhập Tên sách ở trang bên trái trước khi bấm CHECK.');
+      setFormError('Vui lòng nhập Tên sách (hoặc chọn nhanh 1 cuốn sách mẫu bên dưới) trước khi bấm CHECK · Giải Mã Sách.');
+      titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      titleInputRef.current?.focus();
       return;
     }
-    if (reflection.trim().length < 10) {
-      setFormError('Hãy ghi lại cảm nhận ở trang bên phải (tối thiểu 10 ký tự) trước khi bấm CHECK.');
-      return;
-    }
+    const cleanReflection =
+      reflection.trim() ||
+      favoriteQuote.trim() ||
+      `Em đã hoàn thành đọc và check-in cảm xúc cuốn sách "${title.trim()}".`;
     await onStartQuiz({
       title: title.trim(),
       author: author.trim() || 'Đang cập nhật',
@@ -368,7 +371,7 @@ export function CheckInForm({
       engagingRating,
       valueRating,
       favoriteQuote: favoriteQuote.trim(),
-      reflection: reflection.trim(),
+      reflection: cleanReflection,
     });
   };
 
@@ -811,7 +814,7 @@ export function CheckInForm({
   );
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 pb-6">
+    <form onSubmit={handleSubmit} noValidate className="space-y-4 pb-16">
       {(formError || startError) && (
         <div
           role="alert"
@@ -934,18 +937,21 @@ export function CheckInForm({
                   Tên sách:
                 </label>
                 <input
+                  ref={titleInputRef}
                   id="checkin-book-title"
                   type="text"
-                  required
                   maxLength={140}
                   disabled={startingQuiz}
                   value={title}
                   onChange={(e) => {
                     setTitle(e.target.value);
                     setSpellSuggestion(null);
+                    if (formError) setFormError(null);
                   }}
                   placeholder="............................................................"
-                  className="flex-1 min-w-0 bg-transparent border-b-2 border-dotted border-[#1E40AF]/70 focus:border-[#F97316] focus:border-solid focus:outline-none py-0.5 px-1 text-sm font-bold text-[#0F2C73] placeholder:text-[#93B4E0]"
+                  className={`flex-1 min-w-0 bg-transparent border-b-2 border-dotted focus:border-[#F97316] focus:border-solid focus:outline-none py-0.5 px-1 text-sm font-bold text-[#0F2C73] placeholder:text-[#93B4E0] ${
+                    formError && !title.trim() ? 'border-rose-500 bg-rose-50/60 rounded' : 'border-[#1E40AF]/70'
+                  }`}
                 />
               </div>
 
@@ -1345,7 +1351,6 @@ export function CheckInForm({
             <textarea
               id="reflection-lines-input"
               rows={10}
-              required
               maxLength={900}
               disabled={startingQuiz}
               value={reflection}
@@ -1375,8 +1380,18 @@ export function CheckInForm({
         </section>
       </div>
 
-      {/* ==================== CLEAN ACTION BAR BELOW THE 2 PAGES ==================== */}
-      <div className="no-print mx-auto w-full max-w-[1260px] rounded-2xl bg-white/94 backdrop-blur-md border border-white shadow-[0_10px_28px_rgba(14,74,132,0.14)] px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+      {/* ==================== INLINE VALIDATION MESSAGE + ACTION BAR BELOW THE 2 PAGES ==================== */}
+      {(formError || startError) && (
+        <div
+          role="alert"
+          className="no-print mx-auto w-full max-w-[1260px] rounded-2xl border-2 border-rose-300 bg-rose-50 px-5 py-3 text-xs sm:text-sm text-rose-900 font-semibold flex items-start gap-2.5 shadow-sm"
+        >
+          <AlertCircle className="w-5 h-5 text-rose-600 mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{formError || startError}</span>
+        </div>
+      )}
+
+      <div className="no-print relative z-20 mx-auto w-full max-w-[1260px] rounded-2xl bg-white/94 backdrop-blur-md border border-white shadow-[0_10px_28px_rgba(14,74,132,0.14)] px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="font-extrabold text-[#0F2C73] mr-1">
             {targetBookNumber ? `Ải #${targetBookNumber} (${stage.label}) · Chọn nhanh:` : 'Chọn nhanh:'}

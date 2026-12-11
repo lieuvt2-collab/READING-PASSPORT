@@ -1,5 +1,7 @@
 export type AvatarStampId = 'book' | 'compass' | 'owl' | 'star' | 'quill' | 'globe';
 
+export type StudentGender = 'male' | 'female';
+
 export type MoodId = 'gentle' | 'interesting' | 'loved' | 'amazing' | 'reflective';
 
 export interface MoodDefinition {
@@ -16,6 +18,7 @@ export interface CitizenProfile {
   schoolYear: string;
   nickname: string;
   favoriteGenre: string;
+  gender?: StudentGender;
   avatarStamp: AvatarStampId;
   avatarPhoto?: string;
   createdAt: string;
@@ -72,6 +75,7 @@ export interface LeaderboardEntry {
   fullName: string;
   className: string;
   nickname: string;
+  gender?: StudentGender;
   avatarStamp: AvatarStampId;
   avatarPhoto?: string;
   bookCount: number;

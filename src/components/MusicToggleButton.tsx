@@ -3,7 +3,7 @@ import { Music, Volume2, VolumeX } from 'lucide-react';
 import { ambientMusic, type AmbientMusicState } from '../utils/ambientMusic';
 
 interface MusicToggleButtonProps {
-  variant?: 'header' | 'floating';
+  variant?: 'header' | 'inline' | 'floating';
 }
 
 export function MusicToggleButton({ variant = 'floating' }: MusicToggleButtonProps) {
@@ -16,10 +16,10 @@ export function MusicToggleButton({ variant = 'floating' }: MusicToggleButtonPro
   const { playing, waitingForGesture } = musicState;
 
   const label = playing
-    ? 'Nhạc: Bật'
+    ? 'Nhạc nền: Bật'
     : waitingForGesture
       ? 'Bật nhạc nhẹ'
-      : 'Nhạc: Tắt';
+      : 'Nhạc nền: Tắt';
 
   const ariaLabel = playing ? 'Tắt nhạc nền nhẹ' : 'Bật nhạc nền nhẹ';
 
@@ -56,6 +56,35 @@ export function MusicToggleButton({ variant = 'floating' }: MusicToggleButtonPro
     );
   }
 
+  if (variant === 'inline') {
+    return (
+      <button
+        type="button"
+        data-music-toggle="true"
+        onClick={() => ambientMusic.toggle()}
+        aria-label={ariaLabel}
+        aria-pressed={playing}
+        title={playing ? 'Đang phát nhạc nền nhẹ — bấm để tắt' : 'Bấm để bật nhạc nền nhẹ'}
+        className={`no-print px-4 py-2 min-h-[40px] rounded-full border-2 backdrop-blur-md font-display text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-all hover:scale-[1.03] shadow-[0_6px_18px_rgba(7,38,99,0.2)] cursor-pointer ${
+          playing
+            ? 'bg-[#08307E]/95 border-[#FFE57F] text-[#FFF9DB]'
+            : waitingForGesture
+              ? 'bg-[#08307E]/95 border-[#FACC15] text-[#FFE57F] animate-pulse'
+              : 'bg-white/95 border-[#93C5FD] text-[#0B2D73] hover:bg-[#EFF6FF]'
+        }`}
+      >
+        {playing ? (
+          <Volume2 className="w-4 h-4 text-[#FFE57F] shrink-0" aria-hidden="true" />
+        ) : waitingForGesture ? (
+          <Music className="w-4 h-4 text-[#FFE57F] shrink-0" aria-hidden="true" />
+        ) : (
+          <VolumeX className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
@@ -64,7 +93,7 @@ export function MusicToggleButton({ variant = 'floating' }: MusicToggleButtonPro
       aria-label={ariaLabel}
       aria-pressed={playing}
       title={playing ? 'Đang phát nhạc nền nhẹ — bấm để tắt' : 'Bấm để bật nhạc nền nhẹ'}
-      className={`no-print fixed bottom-4 right-4 z-40 px-4 py-2.5 min-h-[42px] rounded-full border-2 backdrop-blur-md font-display text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-all hover:scale-[1.03] shadow-[0_10px_26px_rgba(7,38,99,0.28)] cursor-pointer ${
+      className={`no-print fixed bottom-3 left-3 z-40 px-3.5 py-2 min-h-[40px] rounded-full border-2 backdrop-blur-md font-display text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-all hover:scale-[1.03] shadow-[0_10px_26px_rgba(7,38,99,0.28)] cursor-pointer ${
         playing
           ? 'bg-[#08307E]/95 border-[#FFE57F] text-[#FFF9DB]'
           : waitingForGesture

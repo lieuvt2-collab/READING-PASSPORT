@@ -9,6 +9,7 @@ import type {
   LeaderboardData,
   LibraryLinks,
   RecommendedBook,
+  StudentGender,
 } from './types/passport';
 import {
   computeLeaderboard,
@@ -310,6 +311,7 @@ export default function App() {
     schoolYear: string;
     nickname: string;
     favoriteGenre: string;
+    gender?: StudentGender;
   }) => {
     if (!citizen) return;
     const updated = updateCitizenProfile(citizen.citizenId, patch);
@@ -347,6 +349,7 @@ export default function App() {
     schoolYear: string;
     nickname: string;
     favoriteGenre: string;
+    gender?: StudentGender;
   }) => {
     if (!inspectedBundle) return;
     const updated = updateCitizenProfile(inspectedBundle.citizen.citizenId, patch);
@@ -531,8 +534,8 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Floating music toggle on Dashboard / Quiz / Inspect views (Login has its toggle in the sticky header) */}
-      {(inspectedBundle || screen !== 'login') && <MusicToggleButton variant="floating" />}
+      {/* Music toggle lives in the Login header and directly beneath the Reading Map on Dashboard; keep floating toggle on Quiz screen */}
+      {!inspectedBundle && screen === 'quiz' && <MusicToggleButton variant="floating" />}
     </>
   );
 }

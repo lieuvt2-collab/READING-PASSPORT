@@ -12,6 +12,7 @@ import type {
   PassportStageInfo,
   RecommendedBook,
   SchoolRosterStudent,
+  StudentGender,
 } from '../types/passport';
 
 const STORAGE_KEY_CITIZENS = 'hcds_citizens_v3';
@@ -22,6 +23,65 @@ const STORAGE_KEY_SESSION = 'hcds_active_citizen_id_v3';
 
 export const DEFAULT_READER_PORTRAIT =
   '/src/assets/images/reader_portrait_default_1796869421993.jpg';
+export const BOY_READER_PORTRAIT =
+  '/src/assets/images/reader_avatar_boy_1796951658693.jpg';
+export const GIRL_READER_PORTRAIT =
+  '/src/assets/images/reader_avatar_girl_1796951660709.jpg';
+export const HERO_LIBRARY_BOY =
+  '/src/assets/images/hero_library_boy_1796951660210.jpg';
+export const HERO_LIBRARY_GIRL =
+  '/src/assets/images/hero_library_girl_1796951659227.jpg';
+
+const FEMALE_NAME_TOKENS = new Set([
+  'thị', 'thi', 'ngọc', 'ngoc', 'nhã', 'nha', 'thy', 'thư', 'thu', 'hân', 'han',
+  'châu', 'chau', 'linh', 'trang', 'thảo', 'thao', 'hương', 'huong', 'lan', 'mai',
+  'my', 'nhi', 'phương', 'phuong', 'quỳnh', 'quynh', 'vy', 'yến', 'yen', 'chi',
+  'diệp', 'diep', 'trâm', 'tram', 'ngân', 'ngan', 'uyên', 'uyen', 'hà', 'ha',
+  'vân', 'van', 'trinh', 'huyền', 'huyen', 'nhung', 'tâm', 'tam', 'bích', 'bich',
+  'tuyết', 'tuyet', 'như', 'nhu', 'yên', 'hồng', 'hong', 'hoa', 'cúc', 'cuc',
+  'nga', 'nguyệt', 'nguyet', 'đào', 'dao', 'diễm', 'diem', 'hiền', 'hien',
+]);
+
+export function inferGenderFromName(fullName: string): StudentGender {
+  const tokens = fullName
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return 'male';
+  // Check middle/given name tokens (skip family name at index 0)
+  const givenTokens = tokens.length > 1 ? tokens.slice(1) : tokens;
+  if (givenTokens.some((t) => FEMALE_NAME_TOKENS.has(t))) {
+    return 'female';
+  }
+  return 'male';
+}
+
+export function resolveCitizenGender(
+  citizen: Pick<CitizenProfile, 'gender' | 'fullName'>
+): StudentGender {
+  if (citizen.gender === 'male' || citizen.gender === 'female') {
+    return citizen.gender;
+  }
+  return inferGenderFromName(citizen.fullName);
+}
+
+export function getDefaultPortraitForGender(gender: StudentGender): string {
+  return gender === 'female' ? GIRL_READER_PORTRAIT : BOY_READER_PORTRAIT;
+}
+
+export function getHeroBannerForGender(gender: StudentGender): string {
+  return gender === 'female' ? HERO_LIBRARY_GIRL : HERO_LIBRARY_BOY;
+}
+
+export function isPresetReaderPortrait(photoUrl?: string): boolean {
+  return (
+    !photoUrl ||
+    photoUrl === DEFAULT_READER_PORTRAIT ||
+    photoUrl === BOY_READER_PORTRAIT ||
+    photoUrl === GIRL_READER_PORTRAIT
+  );
+}
 
 export const MOOD_OPTIONS: MoodDefinition[] = [
   { id: 'gentle', label: 'Nhẹ nhàng', score: 3, summary: 'Dịu êm, dễ đọc trước giờ đi ngủ' },
@@ -120,8 +180,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Red',
       favoriteGenre: 'Truyện tranh',
+      gender: 'male',
       avatarStamp: 'book',
-      avatarPhoto: DEFAULT_READER_PORTRAIT,
+      avatarPhoto: BOY_READER_PORTRAIT,
       createdAt: daysAgoIso(10),
     },
     {
@@ -131,7 +192,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Chú Lính Chì',
       favoriteGenre: 'Văn học thiếu nhi, Phiêu lưu',
+      gender: 'female',
       avatarStamp: 'compass',
+      avatarPhoto: GIRL_READER_PORTRAIT,
       createdAt: daysAgoIso(65),
     },
     {
@@ -141,7 +204,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Nhà Thám Hiểm Sao',
       favoriteGenre: 'Khoa học, Thiên văn',
+      gender: 'male',
       avatarStamp: 'globe',
+      avatarPhoto: BOY_READER_PORTRAIT,
       createdAt: daysAgoIso(58),
     },
     {
@@ -151,7 +216,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Cú Đọc Sách',
       favoriteGenre: 'Trinh thám, Kỹ năng sống',
+      gender: 'female',
       avatarStamp: 'owl',
+      avatarPhoto: GIRL_READER_PORTRAIT,
       createdAt: daysAgoIso(52),
     },
     {
@@ -161,7 +228,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Dế Mèn Nhỏ',
       favoriteGenre: 'Cổ tích, Thiên nhiên',
+      gender: 'male',
       avatarStamp: 'book',
+      avatarPhoto: BOY_READER_PORTRAIT,
       createdAt: daysAgoIso(40),
     },
     {
@@ -171,7 +240,9 @@ function buildSeedCitizens(): CitizenProfile[] {
       schoolYear: sy,
       nickname: 'Mọt Sách FSC',
       favoriteGenre: 'Truyện ngắn, Nghệ thuật',
+      gender: 'female',
       avatarStamp: 'quill',
+      avatarPhoto: GIRL_READER_PORTRAIT,
       createdAt: daysAgoIso(34),
     },
   ];
@@ -752,6 +823,7 @@ export function registerCitizen(input: {
   schoolYear: string;
   nickname: string;
   favoriteGenre: string;
+  gender?: StudentGender;
   avatarStamp?: AvatarStampId;
 }): {
   citizen: CitizenProfile;
@@ -764,6 +836,7 @@ export function registerCitizen(input: {
   const favoriteGenre = input.favoriteGenre.trim();
   const className = input.className.trim() || 'FSC';
   const schoolYear = input.schoolYear.trim() || getCurrentSchoolYear();
+  const gender: StudentGender = input.gender ?? inferGenderFromName(fullName);
 
   if (!fullName || !normalized || !nickname || !favoriteGenre) {
     throw new Error('Vui lòng điền đầy đủ các thông tin bắt buộc để kích hoạt Hộ chiếu.');
@@ -784,8 +857,9 @@ export function registerCitizen(input: {
     schoolYear,
     nickname,
     favoriteGenre,
+    gender,
     avatarStamp: input.avatarStamp ?? 'book',
-    avatarPhoto: DEFAULT_READER_PORTRAIT,
+    avatarPhoto: getDefaultPortraitForGender(gender),
     createdAt: new Date().toISOString(),
   };
 
@@ -816,6 +890,7 @@ export function updateCitizenProfile(
     schoolYear: string;
     nickname: string;
     favoriteGenre: string;
+    gender?: StudentGender;
   }
 ): { citizen: CitizenProfile; stats: CitizenStats; books: BookRecord[] } {
   const normalized = normalizeCitizenId(citizenId);
@@ -825,13 +900,24 @@ export function updateCitizenProfile(
     throw new Error('Không tìm thấy tài khoản công dân đọc sách để cập nhật.');
   }
 
+  const current = citizens[idx];
+  const nextFullName = patch.fullName?.trim() || current.fullName;
+  const nextGender: StudentGender =
+    patch.gender ?? current.gender ?? inferGenderFromName(nextFullName);
+  const nextAvatarPhoto =
+    patch.gender && isPresetReaderPortrait(current.avatarPhoto)
+      ? getDefaultPortraitForGender(nextGender)
+      : current.avatarPhoto;
+
   const updated: CitizenProfile = {
-    ...citizens[idx],
-    fullName: patch.fullName?.trim() || citizens[idx].fullName,
-    className: patch.className.trim() || citizens[idx].className,
-    schoolYear: patch.schoolYear.trim() || citizens[idx].schoolYear,
-    nickname: patch.nickname.trim() || citizens[idx].nickname,
-    favoriteGenre: patch.favoriteGenre.trim() || citizens[idx].favoriteGenre,
+    ...current,
+    fullName: nextFullName,
+    className: patch.className.trim() || current.className,
+    schoolYear: patch.schoolYear.trim() || current.schoolYear,
+    nickname: patch.nickname.trim() || current.nickname,
+    favoriteGenre: patch.favoriteGenre.trim() || current.favoriteGenre,
+    gender: nextGender,
+    avatarPhoto: nextAvatarPhoto,
   };
   citizens[idx] = updated;
   writeStorage(STORAGE_KEY_CITIZENS, citizens);
@@ -865,8 +951,16 @@ export function updateCitizenAvatar(
   }
 
   const current = citizens[idx];
+  const inferredPresetGender: StudentGender | undefined =
+    payload.avatarPhoto === BOY_READER_PORTRAIT
+      ? 'male'
+      : payload.avatarPhoto === GIRL_READER_PORTRAIT
+        ? 'female'
+        : current.gender;
+
   const updated: CitizenProfile = {
     ...current,
+    gender: inferredPresetGender,
     avatarStamp: payload.avatarStamp ?? current.avatarStamp,
     avatarPhoto:
       payload.avatarPhoto === null
@@ -949,8 +1043,12 @@ export function computeLeaderboard(): LeaderboardData {
         fullName: citizen.fullName,
         className: citizen.className,
         nickname: citizen.nickname,
+        gender: resolveCitizenGender(citizen),
         avatarStamp: citizen.avatarStamp,
-        avatarPhoto: citizen.avatarPhoto,
+        avatarPhoto:
+          citizen.avatarPhoto && citizen.avatarPhoto !== DEFAULT_READER_PORTRAIT
+            ? citizen.avatarPhoto
+            : getDefaultPortraitForGender(resolveCitizenGender(citizen)),
         bookCount: stat.count,
         avgQuizScore: Math.round(stat.scoreSum / stat.count),
       });

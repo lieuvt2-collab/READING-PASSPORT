@@ -1,7 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Save, X } from 'lucide-react';
-import type { CitizenProfile } from '../types/passport';
-import { getCurrentSchoolYear } from '../data/passportStore';
+import type { CitizenProfile, StudentGender } from '../types/passport';
+import {
+  BOY_READER_PORTRAIT,
+  GIRL_READER_PORTRAIT,
+  getCurrentSchoolYear,
+  resolveCitizenGender,
+} from '../data/passportStore';
 
 interface EditProfileModalProps {
   open: boolean;
@@ -14,6 +19,7 @@ interface EditProfileModalProps {
     schoolYear: string;
     nickname: string;
     favoriteGenre: string;
+    gender: StudentGender;
   }) => void;
 }
 
@@ -29,6 +35,7 @@ export function EditProfileModal({
   const [schoolYear, setSchoolYear] = useState(citizen.schoolYear);
   const [nickname, setNickname] = useState(citizen.nickname);
   const [favoriteGenre, setFavoriteGenre] = useState(citizen.favoriteGenre);
+  const [gender, setGender] = useState<StudentGender>(() => resolveCitizenGender(citizen));
 
   useEffect(() => {
     if (open) {
@@ -37,6 +44,7 @@ export function EditProfileModal({
       setSchoolYear(citizen.schoolYear);
       setNickname(citizen.nickname);
       setFavoriteGenre(citizen.favoriteGenre);
+      setGender(resolveCitizenGender(citizen));
     }
   }, [open, citizen]);
 
@@ -52,6 +60,7 @@ export function EditProfileModal({
       schoolYear: schoolYear.trim() || getCurrentSchoolYear(),
       nickname: nickname.trim(),
       favoriteGenre: favoriteGenre.trim(),
+      gender,
     });
     onClose();
   };
@@ -100,6 +109,55 @@ export function EditProfileModal({
               />
             </div>
           )}
+
+          {/* Gender & Interface Illustration Selector (Nam / Nữ) */}
+          <div>
+            <span className="block text-xs font-semibold text-slate-800 mb-1.5">
+              Giới tính &amp; Ảnh giao diện <span className="text-rose-600">*</span>
+            </span>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                {
+                  id: 'male' as const,
+                  label: 'Nam',
+                  caption: 'Ảnh bìa & đại diện bạn nam',
+                  img: BOY_READER_PORTRAIT,
+                  activeRing: 'border-[#1D4ED8] bg-blue-50/80 ring-2 ring-[#1D4ED8]/25',
+                },
+                {
+                  id: 'female' as const,
+                  label: 'Nữ',
+                  caption: 'Ảnh bìa & đại diện bạn nữ',
+                  img: GIRL_READER_PORTRAIT,
+                  activeRing: 'border-[#DB2777] bg-pink-50/80 ring-2 ring-[#DB2777]/25',
+                },
+              ].map((opt) => {
+                const active = gender === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setGender(opt.id)}
+                    aria-pressed={active}
+                    className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                      active ? opt.activeRing : 'border-[#D8D0C0] bg-white hover:bg-[#F3EFE4]/60'
+                    }`}
+                  >
+                    <img
+                      src={opt.img}
+                      alt={opt.label}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-full object-cover border-2 border-[#FACC15] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-slate-900">{opt.label}</p>
+                      <p className="text-[10.5px] text-slate-500 leading-tight">{opt.caption}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>

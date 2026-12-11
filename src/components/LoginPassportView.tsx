@@ -7,12 +7,25 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import type { BookRecord, CitizenProfile, CitizenStats, LeaderboardData } from '../types/passport';
+import type {
+  BookRecord,
+  CitizenProfile,
+  CitizenStats,
+  LeaderboardData,
+  StudentGender,
+} from '../types/passport';
 import {
+  BOY_READER_PORTRAIT,
+  DEFAULT_READER_PORTRAIT,
+  GIRL_READER_PORTRAIT,
   getAllCitizens,
   getCurrentSchoolYear,
+  getDefaultPortraitForGender,
+  getHeroBannerForGender,
+  inferGenderFromName,
   loginCitizen,
   registerCitizen,
+  resolveCitizenGender,
 } from '../data/passportStore';
 import { LeaderboardCard } from './LeaderboardCard';
 import { STAGE_BADGES } from './AchievementsView';
@@ -105,10 +118,14 @@ export function LoginPassportView({
   const [nickname, setNickname] = useState('');
   const [favoriteGenre, setFavoriteGenre] = useState('');
   const [schoolYear, setSchoolYear] = useState(defaultSchoolYear);
+  const [gender, setGender] = useState<StudentGender>('male');
+  const [genderTouched, setGenderTouched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const sampleCitizens = getAllCitizens().slice(0, 3);
+  const sampleCitizens = getAllCitizens().slice(0, 4);
+  const activeHeroBanner =
+    mode === 'register' ? getHeroBannerForGender(gender) : HERO_LIBRARY_IMG;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -123,6 +140,7 @@ export function LoginPassportView({
           schoolYear,
           nickname,
           favoriteGenre,
+          gender,
         });
         onLoginSuccess(res);
       } else {
@@ -207,7 +225,7 @@ export function LoginPassportView({
       <section className="relative w-full min-h-[215px] sm:min-h-[250px] lg:min-h-[275px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] flex items-center justify-center">
         {!heroFailed && (
           <img
-            src={HERO_LIBRARY_IMG}
+            src={activeHeroBanner}
             alt="Hộ Chiếu Đọc Sách — The Reading Passport"
             referrerPolicy="no-referrer"
             onError={() => setHeroFailed(true)}
@@ -405,7 +423,13 @@ export function LoginPassportView({
                           type="text"
                           required
                           value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFullName(val);
+                            if (mode === 'register' && !genderTouched && val.trim().length >= 3) {
+                              setGender(inferGenderFromName(val));
+                            }
+                          }}
                           placeholder="Ví dụ: Hoàng Phúc Khang"
                           className="w-full rounded-2xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white focus:border-[#2563EB] focus:outline-none px-4 py-2.5 text-sm font-semibold text-[#0B224C] placeholder:text-slate-400 transition-colors"
                         />
@@ -453,6 +477,64 @@ export function LoginPassportView({
 
                       {mode === 'register' && (
                         <>
+                          <div>
+                            <span className="block text-xs font-bold text-[#0B2D73] mb-1.5">
+                              Giới tính &amp; Ảnh giao diện
+                            </span>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              {(
+                                [
+                                  {
+                                    id: 'male' as const,
+                                    label: 'Bạn đọc Nam',
+                                    portrait: BOY_READER_PORTRAIT,
+                                  },
+                                  {
+                                    id: 'female' as const,
+                                    label: 'Bạn đọc Nữ',
+                                    portrait: GIRL_READER_PORTRAIT,
+                                  },
+                                ] as const
+                              ).map((opt) => {
+                                const selected = gender === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setGender(opt.id);
+                                      setGenderTouched(true);
+                                      setHeroFailed(false);
+                                    }}
+                                    aria-pressed={selected}
+                                    className={`flex items-center gap-2.5 p-2 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                                      selected
+                                        ? opt.id === 'female'
+                                          ? 'border-[#DB2777] bg-rose-50/75 shadow-xs'
+                                          : 'border-[#2563EB] bg-[#EFF6FF] shadow-xs'
+                                        : 'border-[#D4E6FA] bg-[#F8FBFF] hover:bg-white'
+                                    }`}
+                                  >
+                                    <img
+                                      src={opt.portrait}
+                                      alt={opt.label}
+                                      referrerPolicy="no-referrer"
+                                      className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-xs shrink-0"
+                                    />
+                                    <span className="min-w-0">
+                                      <span className="block text-xs font-display font-extrabold text-[#0B224C]">
+                                        {opt.label}
+                                      </span>
+                                      <span className="block text-[10px] text-slate-600">
+                                        {opt.id === 'male' ? 'Giao diện Nam' : 'Giao diện Nữ'}
+                                      </span>
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div>
                               <label
@@ -538,20 +620,45 @@ export function LoginPassportView({
                       Vào nhanh Hộ chiếu mẫu (bấm để mở ngay):
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {sampleCitizens.map((c) => (
-                        <button
-                          key={c.citizenId}
-                          type="button"
-                          onClick={() => handleQuickEnter(c)}
-                          className="px-3.5 py-2 min-h-[38px] rounded-full border border-[#B8D4F6] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-xs text-slate-800 transition-colors whitespace-nowrap cursor-pointer"
-                        >
-                          <span className="font-bold text-[#0B2D73]">{c.fullName}</span>
-                          <span className="text-slate-400 mx-1.5" aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px] text-[#1D4ED8] font-bold">
-                            {c.citizenId}
-                          </span>
-                        </button>
-                      ))}
+                      {sampleCitizens.map((c) => {
+                        const cGender = resolveCitizenGender(c);
+                        const cPhoto =
+                          c.avatarPhoto && c.avatarPhoto !== DEFAULT_READER_PORTRAIT
+                            ? c.avatarPhoto
+                            : getDefaultPortraitForGender(cGender);
+                        return (
+                          <button
+                            key={c.citizenId}
+                            type="button"
+                            onClick={() => handleQuickEnter(c)}
+                            className={`pl-1.5 pr-3.5 py-1.5 min-h-[40px] rounded-full border text-xs text-slate-800 inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                              cGender === 'female'
+                                ? 'border-rose-200 bg-rose-50/80 hover:bg-rose-100/80'
+                                : 'border-[#B8D4F6] bg-[#EFF6FF] hover:bg-[#DBEAFE]'
+                            }`}
+                          >
+                            <img
+                              src={cPhoto}
+                              alt={c.fullName}
+                              referrerPolicy="no-referrer"
+                              className="w-7 h-7 rounded-full object-cover border border-white shadow-xs shrink-0"
+                            />
+                            <span className="font-bold text-[#0B2D73]">{c.fullName}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                cGender === 'female'
+                                  ? 'bg-rose-200/80 text-rose-800'
+                                  : 'bg-sky-200/80 text-sky-900'
+                              }`}
+                            >
+                              {cGender === 'female' ? 'Nữ' : 'Nam'}
+                            </span>
+                            <span className="font-mono text-[11px] text-[#1D4ED8] font-bold">
+                              {c.citizenId}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

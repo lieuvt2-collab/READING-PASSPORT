@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Camera, Check, Trash2, Upload, X } from 'lucide-react';
 import type { AvatarStampId } from '../types/passport';
-import { AVATAR_STAMP_OPTIONS } from '../data/passportStore';
+import {
+  AVATAR_STAMP_OPTIONS,
+  BOY_READER_PORTRAIT,
+  GIRL_READER_PORTRAIT,
+} from '../data/passportStore';
 import { AvatarStamp } from './AvatarStamp';
 
 interface AvatarModalProps {
@@ -244,6 +248,51 @@ export function AvatarModal({
               </div>
             </div>
           )}
+
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-slate-800">
+              Chọn nhanh ảnh chân dung bạn đọc (Nam / Nữ):
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                {
+                  label: 'Bạn đọc Nam',
+                  caption: 'Nhân vật nam đọc sách',
+                  src: BOY_READER_PORTRAIT,
+                  activeClass: 'border-[#1D4ED8] bg-blue-50/80 ring-2 ring-[#1D4ED8]/25',
+                },
+                {
+                  label: 'Bạn đọc Nữ',
+                  caption: 'Nhân vật nữ đọc sách',
+                  src: GIRL_READER_PORTRAIT,
+                  activeClass: 'border-[#DB2777] bg-pink-50/80 ring-2 ring-[#DB2777]/25',
+                },
+              ].map((preset) => {
+                const active = photoPreview === preset.src;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setPhotoPreview(preset.src)}
+                    className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                      active ? preset.activeClass : 'border-[#D8D0C0] bg-white hover:bg-[#F3EFE4]/60'
+                    }`}
+                  >
+                    <img
+                      src={preset.src}
+                      alt={preset.label}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-full object-cover border-2 border-[#FACC15] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{preset.label}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{preset.caption}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-slate-800">
