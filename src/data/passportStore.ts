@@ -1186,12 +1186,148 @@ export function deleteCitizenAccount(citizenId: string): void {
   }
 }
 
+export interface BulkStudentImportInput {
+  citizenId: string;
+  fullName: string;
+  className: string;
+  schoolYear?: string;
+  gender?: StudentGender;
+  nickname?: string;
+  favoriteGenre?: string;
+}
+
+export interface BulkStudentImportResult {
+  addedRoster: number;
+  updatedRoster: number;
+  skippedRoster: number;
+  createdPassports: number;
+  updatedPassports: number;
+}
+
+export function importSchoolStudentsBulk(
+  rows: BulkStudentImportInput[],
+  options: { activatePassports?: boolean; overwriteExisting?: boolean } = {}
+): BulkStudentImportResult {
+  const { activatePassports = true, overwriteExisting = false } = options;
+  const defaultSchoolYear = getCurrentSchoolYear();
+
+  const roster = [...getSchoolRoster()];
+  const rosterIndexById = new Map<string, number>();
+  roster.forEach((s, idx) => rosterIndexById.set(normalizeCitizenId(s.citizenId), idx));
+
+  const citizens = [...getAllCitizens()];
+  const citizenIndexById = new Map<string, number>();
+  citizens.forEach((c, idx) => citizenIndexById.set(normalizeCitizenId(c.citizenId), idx));
+
+  let addedRoster = 0;
+  let updatedRoster = 0;
+  let skippedRoster = 0;
+  let createdPassports = 0;
+  let updatedPassports = 0;
+
+  const newRosterItems: SchoolRosterStudent[] = [];
+  const newCitizenItems: CitizenProfile[] = [];
+  const seenInBatch = new Set<string>();
+
+  for (const raw of rows) {
+    const normalizedId = normalizeCitizenId(raw.citizenId);
+    const fullName = raw.fullName.trim();
+    if (!normalizedId || !fullName || seenInBatch.has(normalizedId)) {
+      skippedRoster += 1;
+      continue;
+    }
+    seenInBatch.add(normalizedId);
+
+    const className = raw.className.trim() || 'FSC';
+    const schoolYear = raw.schoolYear?.trim() || defaultSchoolYear;
+    const resolvedGender: StudentGender = raw.gender ?? inferGenderFromName(fullName);
+
+    const existingRosterIdx = rosterIndexById.get(normalizedId);
+    if (existingRosterIdx === undefined) {
+      newRosterItems.push({
+        citizenId: normalizedId,
+        fullName,
+        className,
+        schoolYear,
+      });
+      addedRoster += 1;
+    } else if (overwriteExisting) {
+      roster[existingRosterIdx] = {
+        citizenId: normalizedId,
+        fullName,
+        className,
+        schoolYear,
+      };
+      updatedRoster += 1;
+    } else {
+      skippedRoster += 1;
+    }
+
+    if (activatePassports) {
+      const existingCitizenIdx = citizenIndexById.get(normalizedId);
+      const firstToken = fullName.split(/\s+/).filter(Boolean).pop() || 'Reader';
+      const defaultNickname = raw.nickname?.trim() || `Reader ${firstToken}`;
+      const defaultGenre = raw.favoriteGenre?.trim() || 'Văn học thiếu nhi, Khám phá';
+
+      if (existingCitizenIdx === undefined) {
+        newCitizenItems.push({
+          citizenId: normalizedId,
+          fullName,
+          className,
+          schoolYear,
+          nickname: defaultNickname,
+          favoriteGenre: defaultGenre,
+          gender: resolvedGender,
+          avatarStamp: 'book',
+          avatarPhoto: getDefaultPortraitForGender(resolvedGender),
+          createdAt: new Date().toISOString(),
+        });
+        createdPassports += 1;
+      } else if (overwriteExisting) {
+        const cur = citizens[existingCitizenIdx];
+        const nextAvatarPhoto = isPresetReaderPortrait(cur.avatarPhoto)
+          ? getDefaultPortraitForGender(resolvedGender)
+          : cur.avatarPhoto;
+        citizens[existingCitizenIdx] = {
+          ...cur,
+          fullName,
+          className,
+          schoolYear,
+          gender: resolvedGender,
+          nickname: raw.nickname?.trim() || cur.nickname,
+          favoriteGenre: raw.favoriteGenre?.trim() || cur.favoriteGenre,
+          avatarPhoto: nextAvatarPhoto,
+        };
+        updatedPassports += 1;
+      }
+    }
+  }
+
+  if (addedRoster > 0 || updatedRoster > 0) {
+    writeStorage(STORAGE_KEY_ROSTER, [...newRosterItems, ...roster]);
+  }
+  if (createdPassports > 0 || updatedPassports > 0) {
+    writeStorage(STORAGE_KEY_CITIZENS, [...newCitizenItems, ...citizens]);
+  }
+
+  return {
+    addedRoster,
+    updatedRoster,
+    skippedRoster,
+    createdPassports,
+    updatedPassports,
+  };
+}
+
 export function buildCsvReport(_mode: 'monthly' | 'yearly' | 'allTime' | 'full' = 'allTime'): string {
   const citizens = getAllCitizens();
   const books = getAllBooks();
 
   const escapeCsv = (val: string | number | null | undefined) => {
-    const str = String(val ?? '');
+    let str = String(val ?? '');
+    if (/^[\s\uFEFF]*[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
       return `"${str.replace(/"/g, '""')}"`;
     }

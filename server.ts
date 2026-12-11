@@ -32,6 +32,8 @@ interface AdminAuthStore {
   adminEmails: string[];
   viewerEmails: string[];
   passwordHashes: Record<string, AdminPasswordRecord>;
+  recoveryCodeHashes: Record<string, AdminPasswordRecord>;
+  passwordUpdatedAt: Record<string, number>;
 }
 
 interface VerifiedAdminSession {
@@ -42,10 +44,26 @@ interface VerifiedAdminSession {
 }
 
 const revokedTokenJtis = new Set<string>();
+const resetAttemptsByKey = new Map<string, { count: number; resetAt: number }>();
+const RESET_RATE_LIMIT_MAX = 5;
+const RESET_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function normalizeEmail(raw: unknown): string {
   return String(raw ?? '').trim().toLowerCase().slice(0, 160);
+}
+
+function normalizeRecoveryCode(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '')
+    .slice(0, 64);
+}
+
+function generateRecoveryCode(): string {
+  const hex = crypto.randomBytes(6).toString('hex').toUpperCase();
+  return `RP-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
 }
 
 function getEnvAdminCredentials(): { email: string; password: string } | null {
@@ -55,6 +73,37 @@ function getEnvAdminCredentials(): { email: string; password: string } | null {
     return { email, password };
   }
   return null;
+}
+
+function getEnvRecoveryCode(): string | null {
+  const code = String(process.env.ADMIN_RECOVERY_CODE ?? '').trim();
+  return code.length >= 6 ? code : null;
+}
+
+function isResetRateLimited(key: string): boolean {
+  const now = Date.now();
+  const entry = resetAttemptsByKey.get(key);
+  if (!entry) return false;
+  if (now > entry.resetAt) {
+    resetAttemptsByKey.delete(key);
+    return false;
+  }
+  return entry.count >= RESET_RATE_LIMIT_MAX;
+}
+
+function recordFailedResetAttempt(key: string): void {
+  const now = Date.now();
+  const entry = resetAttemptsByKey.get(key);
+  if (!entry || now > entry.resetAt) {
+    resetAttemptsByKey.set(key, { count: 1, resetAt: now + RESET_RATE_LIMIT_WINDOW_MS });
+  } else {
+    entry.count += 1;
+    resetAttemptsByKey.set(key, entry);
+  }
+}
+
+function clearResetRateLimit(key: string): void {
+  resetAttemptsByKey.delete(key);
 }
 
 function timingSafeEqualStrings(a: string, b: string): boolean {
@@ -83,7 +132,29 @@ let adminAuthStore: AdminAuthStore = {
   adminEmails: [],
   viewerEmails: [],
   passwordHashes: {},
+  recoveryCodeHashes: {},
+  passwordUpdatedAt: {},
 };
+
+function parsePasswordRecordMap(raw: unknown): Record<string, AdminPasswordRecord> {
+  const out: Record<string, AdminPasswordRecord> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, Partial<AdminPasswordRecord>>)) {
+      const cleanEmail = normalizeEmail(k);
+      if (
+        cleanEmail &&
+        v &&
+        typeof v.salt === 'string' &&
+        typeof v.hash === 'string' &&
+        v.salt.length >= 16 &&
+        v.hash.length >= 64
+      ) {
+        out[cleanEmail] = { salt: v.salt, hash: v.hash };
+      }
+    }
+  }
+  return out;
+}
 
 function loadAdminAuthStore() {
   try {
@@ -104,19 +175,14 @@ function loadAdminAuthStore() {
           )
         )
       : [];
-    const passwordHashes: Record<string, AdminPasswordRecord> = {};
-    if (parsed.passwordHashes && typeof parsed.passwordHashes === 'object') {
-      for (const [k, v] of Object.entries(parsed.passwordHashes)) {
+    const passwordHashes = parsePasswordRecordMap(parsed.passwordHashes);
+    const recoveryCodeHashes = parsePasswordRecordMap(parsed.recoveryCodeHashes);
+    const passwordUpdatedAt: Record<string, number> = {};
+    if (parsed.passwordUpdatedAt && typeof parsed.passwordUpdatedAt === 'object') {
+      for (const [k, v] of Object.entries(parsed.passwordUpdatedAt)) {
         const cleanEmail = normalizeEmail(k);
-        if (
-          cleanEmail &&
-          v &&
-          typeof v.salt === 'string' &&
-          typeof v.hash === 'string' &&
-          v.salt.length >= 16 &&
-          v.hash.length >= 64
-        ) {
-          passwordHashes[cleanEmail] = { salt: v.salt, hash: v.hash };
+        if (cleanEmail && typeof v === 'number' && Number.isFinite(v)) {
+          passwordUpdatedAt[cleanEmail] = v;
         }
       }
     }
@@ -125,6 +191,8 @@ function loadAdminAuthStore() {
       adminEmails: admins,
       viewerEmails: viewers,
       passwordHashes,
+      recoveryCodeHashes,
+      passwordUpdatedAt,
     };
   } catch {
     // Keep clean in-memory store if unreadable
@@ -168,11 +236,13 @@ function getEffectiveAdminLists(): {
 }
 
 function issueAdminToken(email: string, role: 'admin' | 'viewer'): string {
+  const now = Date.now();
   const payload = {
     email,
     role,
     jti: crypto.randomBytes(16).toString('hex'),
-    exp: Date.now() + ADMIN_TOKEN_TTL_MS,
+    iat: now,
+    exp: now + ADMIN_TOKEN_TTL_MS,
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const sigB64 = crypto
@@ -200,12 +270,18 @@ function verifyAdminBearer(req: Request): VerifiedAdminSession | null {
       email?: string;
       role?: string;
       jti?: string;
+      iat?: number;
       exp?: number;
     };
     if (!parsed.email || !parsed.jti || !parsed.exp || Date.now() > parsed.exp) return null;
     if (revokedTokenJtis.has(parsed.jti)) return null;
 
     const email = normalizeEmail(parsed.email);
+    const updatedAt = adminAuthStore.passwordUpdatedAt[email] ?? 0;
+    if (updatedAt > 0 && (typeof parsed.iat !== 'number' || parsed.iat < updatedAt)) {
+      return null;
+    }
+
     const lists = getEffectiveAdminLists();
     const isAdmin = lists.adminEmails.includes(email);
     const isViewer = !isAdmin && lists.viewerEmails.includes(email);
@@ -774,6 +850,7 @@ async function startServer() {
     res.json({
       isFirstSetup,
       configuredViaEnv: lists.configuredViaEnv,
+      hasEnvRecoveryCode: Boolean(getEnvRecoveryCode()),
     });
   });
 
@@ -825,9 +902,15 @@ async function startServer() {
       }
       const salt = crypto.randomBytes(16).toString('hex');
       const hash = hashPasswordScrypt(password, salt);
+      const recoveryCode = generateRecoveryCode();
+      const recoverySalt = crypto.randomBytes(16).toString('hex');
+      const recoveryHash = hashPasswordScrypt(normalizeRecoveryCode(recoveryCode), recoverySalt);
+
       adminAuthStore.primaryAdminEmail = email;
       adminAuthStore.adminEmails = [email];
       adminAuthStore.passwordHashes[email] = { salt, hash };
+      adminAuthStore.recoveryCodeHashes[email] = { salt: recoverySalt, hash: recoveryHash };
+      adminAuthStore.passwordUpdatedAt[email] = Date.now();
       saveAdminAuthStore();
 
       const updated = getEffectiveAdminLists();
@@ -839,6 +922,7 @@ async function startServer() {
         isPrimary: true,
         isFirstClaim: true,
         passwordCreated: true,
+        recoveryCode,
         configuredViaEnv: false,
         adminEmails: updated.adminEmails,
         viewerEmails: updated.viewerEmails,
@@ -872,7 +956,13 @@ async function startServer() {
       }
       const salt = crypto.randomBytes(16).toString('hex');
       const hash = hashPasswordScrypt(password, salt);
+      const recoveryCode = generateRecoveryCode();
+      const recoverySalt = crypto.randomBytes(16).toString('hex');
+      const recoveryHash = hashPasswordScrypt(normalizeRecoveryCode(recoveryCode), recoverySalt);
+
       adminAuthStore.passwordHashes[email] = { salt, hash };
+      adminAuthStore.recoveryCodeHashes[email] = { salt: recoverySalt, hash: recoveryHash };
+      adminAuthStore.passwordUpdatedAt[email] = Date.now();
       saveAdminAuthStore();
 
       const token = issueAdminToken(email, role);
@@ -883,6 +973,7 @@ async function startServer() {
         isPrimary: email === lists.primaryAdminEmail,
         isFirstClaim: false,
         passwordCreated: true,
+        recoveryCode,
         configuredViaEnv: lists.configuredViaEnv,
         adminEmails: lists.adminEmails,
         viewerEmails: lists.viewerEmails,
@@ -958,8 +1049,159 @@ async function startServer() {
       salt,
       hash: hashPasswordScrypt(newPassword, salt),
     };
+    adminAuthStore.passwordUpdatedAt[session.email] = Date.now();
     saveAdminAuthStore();
-    res.json({ ok: true });
+    const freshToken = issueAdminToken(session.email, session.role);
+    res.json({ ok: true, token: freshToken });
+  });
+
+  app.post('/api/admin/auth/regenerate-recovery-code', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'any');
+    if (!session) return;
+
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    const envAdmin = getEnvAdminCredentials();
+    if (envAdmin && timingSafeEqualStrings(session.email, envAdmin.email)) {
+      res.status(400).json({
+        error:
+          'Tài khoản quản trị gốc đang dùng ADMIN_PASSWORD trong Settings > Secrets nên không cần mã khôi phục cá nhân.',
+      });
+      return;
+    }
+
+    const existing = adminAuthStore.passwordHashes[session.email];
+    if (!existing || !verifyPasswordScrypt(currentPassword, existing.salt, existing.hash)) {
+      res.status(401).json({ error: 'Mật khẩu hiện tại chưa chính xác.' });
+      return;
+    }
+
+    const recoveryCode = generateRecoveryCode();
+    const recoverySalt = crypto.randomBytes(16).toString('hex');
+    adminAuthStore.recoveryCodeHashes[session.email] = {
+      salt: recoverySalt,
+      hash: hashPasswordScrypt(normalizeRecoveryCode(recoveryCode), recoverySalt),
+    };
+    saveAdminAuthStore();
+    res.json({ ok: true, recoveryCode });
+  });
+
+  app.post('/api/admin/auth/reset-password', (req: Request, res: Response) => {
+    const email = normalizeEmail(req.body?.email);
+    const rawRecoveryCode = String(req.body?.recoveryCode ?? '').trim();
+    const newPassword = String(req.body?.newPassword ?? '');
+    const confirmNewPassword = String(req.body?.confirmNewPassword ?? '');
+
+    const clientKey = `${req.ip || 'unknown'}:${email || 'anon'}`;
+    if (isResetRateLimited(clientKey)) {
+      res.status(429).json({
+        error: 'Bạn đã thử sai quá nhiều lần. Vui lòng đợi 15 phút rồi thử lại.',
+      });
+      return;
+    }
+
+    if (!EMAIL_REGEX.test(email)) {
+      res.status(400).json({ error: 'Vui lòng nhập địa chỉ email quản trị hợp lệ.' });
+      return;
+    }
+    if (!rawRecoveryCode || rawRecoveryCode.length < 6) {
+      res.status(400).json({ error: 'Vui lòng nhập Mã khôi phục hợp lệ (tối thiểu 6 ký tự).' });
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'Mật khẩu mới phải có từ 6 đến 128 ký tự.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      res.status(400).json({ error: 'Mật khẩu mới và xác nhận mật khẩu chưa khớp.' });
+      return;
+    }
+
+    const envAdmin = getEnvAdminCredentials();
+    if (envAdmin && timingSafeEqualStrings(email, envAdmin.email)) {
+      res.status(400).json({
+        error:
+          'Tài khoản quản trị gốc đang dùng ADMIN_PASSWORD trong Settings > Secrets. Vui lòng cập nhật mật khẩu trực tiếp trong mục Secrets.',
+      });
+      return;
+    }
+
+    const lists = getEffectiveAdminLists();
+    const isAuthorizedEmail = lists.adminEmails.includes(email) || lists.viewerEmails.includes(email);
+
+    const normalizedInputCode = normalizeRecoveryCode(rawRecoveryCode);
+    const personalRecord = adminAuthStore.recoveryCodeHashes[email];
+    const personalMatch =
+      isAuthorizedEmail &&
+      Boolean(personalRecord) &&
+      verifyPasswordScrypt(normalizedInputCode, personalRecord.salt, personalRecord.hash);
+
+    const envRecoveryCode = getEnvRecoveryCode();
+    const envMatch =
+      isAuthorizedEmail &&
+      Boolean(envRecoveryCode) &&
+      (timingSafeEqualStrings(rawRecoveryCode, envRecoveryCode!) ||
+        timingSafeEqualStrings(normalizedInputCode, normalizeRecoveryCode(envRecoveryCode!)));
+
+    if (!personalMatch && !envMatch) {
+      recordFailedResetAttempt(clientKey);
+      res.status(401).json({
+        error: 'Email hoặc Mã khôi phục chưa chính xác. Vui lòng kiểm tra lại.',
+      });
+      return;
+    }
+
+    clearResetRateLimit(clientKey);
+
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    const nextRecoveryCode = generateRecoveryCode();
+    const nextRecoverySalt = crypto.randomBytes(16).toString('hex');
+
+    adminAuthStore.passwordHashes[email] = {
+      salt: nextSalt,
+      hash: hashPasswordScrypt(newPassword, nextSalt),
+    };
+    adminAuthStore.recoveryCodeHashes[email] = {
+      salt: nextRecoverySalt,
+      hash: hashPasswordScrypt(normalizeRecoveryCode(nextRecoveryCode), nextRecoverySalt),
+    };
+    adminAuthStore.passwordUpdatedAt[email] = Date.now();
+    saveAdminAuthStore();
+
+    res.json({
+      ok: true,
+      email,
+      newRecoveryCode: nextRecoveryCode,
+    });
+  });
+
+  app.post('/api/admin/auth/reset-member-password', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'admin');
+    if (!session) return;
+
+    const targetEmail = normalizeEmail(req.body?.targetEmail);
+    if (!EMAIL_REGEX.test(targetEmail)) {
+      res.status(400).json({ error: 'Địa chỉ email tài khoản cần đặt lại không hợp lệ.' });
+      return;
+    }
+
+    const lists = getEffectiveAdminLists();
+    if (targetEmail === lists.primaryAdminEmail) {
+      res.status(400).json({
+        error: 'Không thể đặt lại mật khẩu tài khoản Admin gốc bằng thao tác này.',
+      });
+      return;
+    }
+    if (!lists.adminEmails.includes(targetEmail) && !lists.viewerEmails.includes(targetEmail)) {
+      res.status(404).json({ error: 'Không tìm thấy tài khoản quản trị hoặc người xem này.' });
+      return;
+    }
+
+    delete adminAuthStore.passwordHashes[targetEmail];
+    delete adminAuthStore.recoveryCodeHashes[targetEmail];
+    adminAuthStore.passwordUpdatedAt[targetEmail] = Date.now();
+    saveAdminAuthStore();
+
+    res.json({ ok: true, targetEmail });
   });
 
   app.post('/api/admin/auth/roles', (req: Request, res: Response) => {
@@ -1402,7 +1644,7 @@ Với mỗi cuốn sách, trả về chính xác:
 - year: Năm xuất bản (chuỗi năm, ví dụ "2023")
 - pages: Số trang (chuỗi, giữ nguyên dấu * nếu có như "192*", hoặc số trang ước tính nếu không ghi)
 - genre: Thể loại ngắn gọn bằng tiếng Việt phù hợp với nội dung sách
-- summary: Tóm tắt / giới thiệu nội dung sách bằng tiếng Việt đầy đủ, rõ ràng (2–4 câu).`,
+- summary: Giữ NGUYÊN VĂN nội dung tóm tắt / giới thiệu có trong tệp PDF (không tự ý rút gọn hay viết lại khác đi; chỉ viết mô tả 2–3 câu nếu tệp gốc hoàn toàn không có phần tóm tắt).`,
               },
             ],
           },

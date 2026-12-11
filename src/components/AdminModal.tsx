@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Check,
+  Copy,
+  Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Image as ImageIcon,
   KeyRound,
   Library,
   Link2,
@@ -13,6 +17,7 @@ import {
   Mail,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -32,22 +37,34 @@ import {
   getAllCitizens,
   getCurrentSchoolYear,
   getSchoolRoster,
+  importSchoolStudentsBulk,
+  normalizeCitizenId,
   purgeLegacyClientAdminStorage,
   removeSchoolRosterStudent,
   saveLibraryLinks,
 } from '../data/passportStore';
 import { AvatarStamp } from './AvatarStamp';
+import { AdminExcelUploadPanel, type ExcelUploadTarget } from './AdminExcelUploadPanel';
 import { BOOK_SHELVES, type BookShelfId } from '../data/bookWorldData';
 import {
   formatFileSize,
   getFileExtensionBadge,
   getUploadedBooks,
   importCatalogBooksFromPdf,
+  loadCoverBlobObjectUrl,
   removeUploadedBook,
+  updateUploadedBookCover,
+  updateUploadedBookShelf,
   uploadBookToLibrary,
   type ExtractedPdfBookInput,
   type UploadedBookMeta,
 } from '../data/bookFileStorage';
+import {
+  downloadRankingReportXlsx,
+  downloadStudentsTemplateXlsx,
+  extractStudentsFromRows,
+  parseSpreadsheetFile,
+} from '../utils/excelHelper';
 
 interface AdminModalProps {
   open: boolean;
@@ -59,6 +76,47 @@ interface AdminModalProps {
 }
 
 type AdminTab = 'stats' | 'users' | 'roster' | 'library' | 'admins' | 'viewers';
+
+function AdminBookThumb({ book }: { book: UploadedBookMeta }) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!book.coverBlobKey) {
+      setBlobUrl(null);
+      return;
+    }
+    void loadCoverBlobObjectUrl(book.coverBlobKey).then((url) => {
+      if (active) setBlobUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [book.coverBlobKey, book.coverImageUrl]);
+
+  const src = blobUrl || book.coverImageUrl;
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={`Bìa ${book.title}`}
+        referrerPolicy="no-referrer"
+        className="w-9 h-12 rounded border border-slate-200 bg-white object-contain shrink-0"
+      />
+    );
+  }
+  return (
+    <div
+      style={{
+        background: `linear-gradient(145deg, ${book.cover.gradientFrom}, ${book.cover.gradientTo})`,
+      }}
+      className="w-9 h-12 rounded border border-slate-200 flex items-center justify-center text-white/80 shrink-0"
+      aria-hidden="true"
+    >
+      <ImageIcon className="w-3.5 h-3.5" />
+    </div>
+  );
+}
 
 export function AdminModal({
   open,
@@ -91,7 +149,10 @@ export function AdminModal({
   const [uploadedLibraryBooks, setUploadedLibraryBooks] = useState<UploadedBookMeta[]>(() =>
     getUploadedBooks()
   );
-  const [adminUploadShelf, setAdminUploadShelf] = useState<BookShelfId>('thieu-nhi');
+  const [adminUploadShelf, setAdminUploadShelf] = useState<BookShelfId | ''>('');
+  const [shelfPromptAction, setShelfPromptAction] = useState<
+    'excel-books' | 'pdf-catalog' | 'pdf-single' | null
+  >(null);
   const [adminBookTitle, setAdminBookTitle] = useState('');
   const [adminBookAuthor, setAdminBookAuthor] = useState('');
   const [adminBookPublisher, setAdminBookPublisher] = useState('');
@@ -107,6 +168,9 @@ export function AdminModal({
   const adminBookFileRef = useRef<HTMLInputElement>(null);
   const adminBookCoverRef = useRef<HTMLInputElement>(null);
   const adminPdfCatalogRef = useRef<HTMLInputElement>(null);
+  const pendingPdfCatalogShelfRef = useRef<BookShelfId | null>(null);
+  const replaceBookCoverRef = useRef<HTMLInputElement>(null);
+  const [replaceCoverBookId, setReplaceCoverBookId] = useState<string | null>(null);
 
   // Server-verified Admin Bearer session (held strictly in React memory, never in browser storage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -125,6 +189,30 @@ export function AdminModal({
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
+  // Forgot & Reset Password mode on login screen
+  const [authViewMode, setAuthViewMode] = useState<'login' | 'forgot'>('login');
+  const [resetEmailInput, setResetEmailInput] = useState('');
+  const [resetCodeInput, setResetCodeInput] = useState('');
+  const [resetNewPwInput, setResetNewPwInput] = useState('');
+  const [resetConfirmPwInput, setResetConfirmPwInput] = useState('');
+  const [resetShowPw, setResetShowPw] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccessInfo, setResetSuccessInfo] = useState<{
+    email: string;
+    newRecoveryCode: string;
+  } | null>(null);
+
+  // One-time backup recovery code banner (in React memory only)
+  const [freshRecoveryCode, setFreshRecoveryCode] = useState<string | null>(null);
+  const [copiedRecoveryCode, setCopiedRecoveryCode] = useState(false);
+
+  // Regenerate recovery code drawer inside authenticated dashboard
+  const [showRecoveryDrawer, setShowRecoveryDrawer] = useState(false);
+  const [recoveryPwInput, setRecoveryPwInput] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryErr, setRecoveryErr] = useState<string | null>(null);
+
   // Change Password inline drawer state
   const [showChangePw, setShowChangePw] = useState(false);
   const [curPwInput, setCurPwInput] = useState('');
@@ -132,6 +220,21 @@ export function AdminModal({
   const [confirmNewPwInput, setConfirmNewPwInput] = useState('');
   const [changePwBusy, setChangePwBusy] = useState(false);
   const [changePwErr, setChangePwErr] = useState<string | null>(null);
+
+  // Excel upload drawer state
+  const [showExcelUploader, setShowExcelUploader] = useState(false);
+  const [excelUploaderTarget, setExcelUploaderTarget] = useState<ExcelUploadTarget>('students');
+  const adminScrollRef = useRef<HTMLDivElement>(null);
+
+  const openExcelUploader = (targetMode: ExcelUploadTarget) => {
+    setExcelUploaderTarget(targetMode);
+    setShowExcelUploader(true);
+    setShowChangePw(false);
+    setShowRecoveryDrawer(false);
+    window.requestAnimationFrame(() => {
+      adminScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
 
   // Role management forms (backed by server)
   const [adminEmailInput, setAdminEmailInput] = useState('');
@@ -144,9 +247,15 @@ export function AdminModal({
     purgeLegacyClientAdminStorage();
   }, []);
 
-  // Refresh auth status from server whenever the Admin modal opens
+  // Refresh auth status from server whenever the Admin modal opens; clear transient sensitive codes on close
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setFreshRecoveryCode(null);
+      setResetSuccessInfo(null);
+      setShowExcelUploader(false);
+      setShelfPromptAction(null);
+      return;
+    }
     let cancelled = false;
 
     const loadStatus = async () => {
@@ -251,11 +360,15 @@ export function AdminModal({
       setLoginPasswordInput('');
       setLoginConfirmPassword('');
       setShowPassword(false);
+      setAuthViewMode('login');
+      setResetSuccessInfo(null);
+      setFreshRecoveryCode(typeof data.recoveryCode === 'string' ? data.recoveryCode : null);
+      setCopiedRecoveryCode(false);
       setTab('stats');
 
       if (data.isFirstClaim) {
         setActionBanner(
-          `Đã thiết lập "${data.email}" làm Email Quản trị viên gốc kèm mật khẩu bảo vệ trên máy chủ!`
+          `Đã thiết lập "${data.email}" làm Email Quản trị viên gốc kèm mật khẩu và mã khôi phục bảo vệ trên máy chủ!`
         );
       } else if (data.passwordCreated) {
         setActionBanner(`Đã tạo mật khẩu và đăng nhập thành công (${data.email}).`);
@@ -273,6 +386,105 @@ export function AdminModal({
     }
   };
 
+  const handleResetPasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setResetError(null);
+    setResetBusy(true);
+    try {
+      const res = await fetch('/api/admin/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: resetEmailInput.trim(),
+          recoveryCode: resetCodeInput.trim(),
+          newPassword: resetNewPwInput,
+          confirmNewPassword: resetConfirmPwInput,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể cài lại mật khẩu quản trị.');
+      }
+      setResetSuccessInfo({
+        email: String(data.email || resetEmailInput.trim().toLowerCase()),
+        newRecoveryCode: String(data.newRecoveryCode || ''),
+      });
+      setCopiedRecoveryCode(false);
+      setResetCodeInput('');
+      setResetNewPwInput('');
+      setResetConfirmPwInput('');
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Không thể cài lại mật khẩu.');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleCopyCode = async (code: string) => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedRecoveryCode(true);
+      window.setTimeout(() => setCopiedRecoveryCode(false), 2500);
+    } catch {
+      // Clipboard API unavailable in restricted iframe
+    }
+  };
+
+  const handleRegenerateRecoveryCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || !sessionEmail) return;
+    setRecoveryErr(null);
+    setRecoveryBusy(true);
+    try {
+      const res = await fetch('/api/admin/auth/regenerate-recovery-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ currentPassword: recoveryPwInput }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể tạo mã khôi phục mới.');
+      }
+      setFreshRecoveryCode(String(data.recoveryCode || ''));
+      setCopiedRecoveryCode(false);
+      setRecoveryPwInput('');
+      setShowRecoveryDrawer(false);
+      flashBanner('Đã tạo Mã khôi phục mật khẩu mới — hãy lưu lại cẩn thận nhé!');
+    } catch (err) {
+      setRecoveryErr(err instanceof Error ? err.message : 'Không thể tạo mã khôi phục.');
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
+
+  const handleResetMemberPassword = async (targetEmail: string) => {
+    if (!adminToken) return;
+    try {
+      const res = await fetch('/api/admin/auth/reset-member-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ targetEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flashBanner(data.error || 'Không thể đặt lại mật khẩu cho tài khoản này.');
+        return;
+      }
+      flashBanner(
+        `Đã đặt lại mật khẩu cho ${targetEmail}. Ở lần đăng nhập tới, người dùng này sẽ được tạo mật khẩu mới.`
+      );
+    } catch {
+      flashBanner('Không thể kết nối máy chủ để đặt lại mật khẩu.');
+    }
+  };
+
   const handleAdminLogout = async () => {
     const tokenToRevoke = adminToken;
     setAdminToken(null);
@@ -282,6 +494,11 @@ export function AdminModal({
     setLoginPasswordInput('');
     setLoginConfirmPassword('');
     setShowChangePw(false);
+    setShowRecoveryDrawer(false);
+    setShowExcelUploader(false);
+    setFreshRecoveryCode(null);
+    setAuthViewMode('login');
+    setResetSuccessInfo(null);
     setLoginError(null);
     setActionBanner(null);
 
@@ -318,6 +535,9 @@ export function AdminModal({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Không thể đổi mật khẩu quản trị.');
+      }
+      if (typeof data.token === 'string' && data.token) {
+        setAdminToken(data.token);
       }
       setCurPwInput('');
       setNewPwInput('');
@@ -381,6 +601,40 @@ export function AdminModal({
     flashBanner('Đã đồng bộ Bảng Xếp Hạng Top 5 theo tổng số sách đã đọc!');
   };
 
+  const handleDownloadXlsx = async () => {
+    try {
+      const exportRows = sortedStatsRows.map(({ citizen: c, stats: st }) => {
+        const citizenBooks = books
+          .filter((b) => normalizeCitizenId(b.citizenId) === normalizeCitizenId(c.citizenId))
+          .map((b) => b.title)
+          .join(' | ');
+        const status =
+          st.totalBooks === 0
+            ? 'Chưa có sách'
+            : (st.daysSinceLastRead ?? 99) <= 14
+              ? 'Hoạt động tốt'
+              : 'Cần nhắc đọc';
+        return {
+          rank: st.overallRank,
+          citizenId: c.citizenId,
+          fullName: c.fullName,
+          className: c.className,
+          nickname: c.nickname,
+          schoolYear: c.schoolYear,
+          totalBooks: st.totalBooks,
+          avgQuizScore: st.avgQuizScore,
+          avgBookRating: st.avgBookRating,
+          status,
+          bookTitles: citizenBooks,
+        };
+      });
+      await downloadRankingReportXlsx(exportRows);
+      flashBanner('Đã xuất tệp Excel (.xlsx) thống kê xếp hạng thành công!');
+    } catch {
+      flashBanner('Không thể xuất tệp .xlsx — bạn có thể dùng nút Xuất .csv bên cạnh.');
+    }
+  };
+
   const handleDownloadCsv = () => {
     const csv = buildCsvReport('allTime');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -390,7 +644,7 @@ export function AdminModal({
     a.download = `ho-chieu-doc-sach-xep-hang-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    flashBanner('Đã xuất tệp Excel/CSV chuẩn UTF-8 tiếng Việt thành công!');
+    flashBanner('Đã xuất tệp CSV chuẩn UTF-8 tiếng Việt thành công!');
   };
 
   const handleAddRoster = (e: FormEvent) => {
@@ -421,40 +675,34 @@ export function AdminModal({
     setRosterError(null);
     setRosterMessage(null);
     try {
-      const text = await file.text();
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      let added = 0;
-      for (const line of lines) {
-        const parts = line.split(',').map((p) => p.replace(/^"|"$/g, '').trim());
-        if (parts.length < 2) continue;
-        const [cid, name, cls] = parts;
-        if (!cid || !name || cid.toLowerCase().includes('id') || cid.toLowerCase().includes('mã')) {
-          continue;
-        }
-        try {
-          addSchoolRosterStudent({
-            citizenId: cid,
-            fullName: name,
-            className: cls || 'FSC',
-            schoolYear: getCurrentSchoolYear(),
-          });
-          added += 1;
-        } catch {
-          // skip duplicate IDs
-        }
+      const parsed = await parseSpreadsheetFile(file);
+      const firstSheet = parsed.sheets[0];
+      if (!firstSheet) {
+        throw new Error('Tệp bảng tính không có dữ liệu hợp lệ.');
       }
+      const { students } = extractStudentsFromRows(firstSheet.rows);
+      if (students.length === 0) {
+        throw new Error(
+          'Không tìm thấy dòng học sinh hợp lệ (cần ít nhất cột Mã HS và Họ và tên).'
+        );
+      }
+      const result = importSchoolStudentsBulk(students, {
+        activatePassports: true,
+        overwriteExisting: false,
+      });
       setRefreshTick((t) => t + 1);
       onDataUpdated();
-      setRosterMessage(
-        added > 0
-          ? `Đã nhập thành công ${added} học sinh từ tệp CSV vào danh sách trường.`
-          : 'Không có học sinh mới nào được thêm (có thể mã ID đã tồn tại hoặc định dạng chưa đúng: MãID,HọTên,Lớp).'
-      );
-    } catch {
-      setRosterError('Không thể đọc tệp CSV tải lên.');
+      if (result.addedRoster > 0 || result.createdPassports > 0) {
+        const msg = `Đã nhập từ ${file.name}: thêm ${result.addedRoster} HS vào DS Trường và tạo sẵn ${result.createdPassports} Hộ chiếu đọc sách.`;
+        setRosterMessage(msg);
+        flashBanner(msg);
+      } else {
+        setRosterMessage(
+          `Không có học sinh mới nào được thêm (${result.skippedRoster} mã HS đã tồn tại trong danh sách).`
+        );
+      }
+    } catch (err) {
+      setRosterError(err instanceof Error ? err.message : 'Không thể đọc tệp Excel/CSV tải lên.');
     } finally {
       if (csvFileRef.current) csvFileRef.current.value = '';
     }
@@ -502,8 +750,7 @@ export function AdminModal({
     reader.readAsDataURL(file);
   };
 
-  const handleAdminUploadBook = async (e: FormEvent) => {
-    e.preventDefault();
+  const executeSinglePdfUpload = async (targetShelf: BookShelfId) => {
     setAdminUploadErr(null);
     setAdminUploadMsg(null);
     if (!adminBookFile) {
@@ -518,7 +765,7 @@ export function AdminModal({
     try {
       const next = await uploadBookToLibrary({
         file: adminBookFile,
-        shelfId: adminUploadShelf,
+        shelfId: targetShelf,
         title: adminBookTitle,
         author: adminBookAuthor,
         publisher: adminBookPublisher,
@@ -541,7 +788,8 @@ export function AdminModal({
       setAdminBookFile(null);
       if (adminBookFileRef.current) adminBookFileRef.current.value = '';
       if (adminBookCoverRef.current) adminBookCoverRef.current.value = '';
-      setAdminUploadMsg('Đã tải tệp sách PDF lên Thư viện Book World thành công!');
+      const shelfName = BOOK_SHELVES.find((s) => s.id === targetShelf)?.shortTitle ?? 'Thư viện';
+      setAdminUploadMsg(`Đã tải tệp sách PDF vào danh mục "${shelfName}" thành công!`);
     } catch (err) {
       setAdminUploadErr(err instanceof Error ? err.message : 'Không thể tải tệp sách PDF.');
     } finally {
@@ -549,11 +797,37 @@ export function AdminModal({
     }
   };
 
+  const handleAdminUploadBook = async (e: FormEvent) => {
+    e.preventDefault();
+    setAdminUploadErr(null);
+    setAdminUploadMsg(null);
+    if (!adminBookFile) {
+      setAdminUploadErr('Vui lòng chọn tệp sách định dạng PDF (.pdf).');
+      return;
+    }
+    if (!adminBookTitle.trim()) {
+      setAdminUploadErr('Vui lòng nhập tên cuốn sách.');
+      return;
+    }
+    if (!adminUploadShelf) {
+      setShelfPromptAction('pdf-single');
+      return;
+    }
+    await executeSinglePdfUpload(adminUploadShelf);
+  };
+
   const handleAdminImportPdfCatalog = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    const targetShelf = pendingPdfCatalogShelfRef.current || adminUploadShelf;
+    pendingPdfCatalogShelfRef.current = null;
     if (!file) return;
     setAdminUploadErr(null);
     setAdminUploadMsg(null);
+    if (!targetShelf) {
+      setAdminUploadErr('Vui lòng chọn danh mục (tủ sách) trước khi tải PDF danh mục.');
+      if (adminPdfCatalogRef.current) adminPdfCatalogRef.current.value = '';
+      return;
+    }
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
       setAdminUploadErr('Vui lòng chọn đúng tệp PDF (.pdf).');
       return;
@@ -574,7 +848,7 @@ export function AdminModal({
         reader.readAsDataURL(file);
       });
 
-      const shelfTitle = BOOK_SHELVES.find((s) => s.id === adminUploadShelf)?.title ?? 'Thư viện';
+      const shelfTitle = BOOK_SHELVES.find((s) => s.id === targetShelf)?.title ?? 'Thư viện';
       const resp = await fetch('/api/ai/parse-book-catalog-pdf', {
         method: 'POST',
         headers: {
@@ -592,7 +866,7 @@ export function AdminModal({
 
       const res = await importCatalogBooksFromPdf({
         file,
-        shelfId: adminUploadShelf,
+        shelfId: targetShelf,
         extractedBooks: data.books as ExtractedPdfBookInput[],
         uploadedBy: `Admin (${sessionEmail || 'Quản trị viên'})`,
       });
@@ -607,11 +881,67 @@ export function AdminModal({
     }
   };
 
+  const handlePickShelfForUpload = (chosenShelf: BookShelfId) => {
+    const action = shelfPromptAction;
+    setAdminUploadShelf(chosenShelf);
+    setShelfPromptAction(null);
+    setAdminUploadErr(null);
+
+    if (action === 'excel-books') {
+      openExcelUploader('books');
+      return;
+    }
+    if (action === 'pdf-catalog') {
+      pendingPdfCatalogShelfRef.current = chosenShelf;
+      adminPdfCatalogRef.current?.click();
+      return;
+    }
+    if (action === 'pdf-single') {
+      void executeSinglePdfUpload(chosenShelf);
+    }
+  };
+
+  const handleChangeUploadedBookShelf = (bookId: string, nextShelf: BookShelfId) => {
+    try {
+      const next = updateUploadedBookShelf(bookId, nextShelf);
+      setUploadedLibraryBooks(next);
+      window.dispatchEvent(new Event('hcds-library-updated'));
+      const shelfName = BOOK_SHELVES.find((s) => s.id === nextShelf)?.shortTitle ?? 'Thư viện';
+      flashBanner(`Đã chuyển sách sang danh mục "${shelfName}".`);
+    } catch (err) {
+      setAdminUploadErr(err instanceof Error ? err.message : 'Không thể đổi danh mục sách.');
+    }
+  };
+
   const handleAdminRemoveUploadedBook = async (bookId: string) => {
     const next = await removeUploadedBook(bookId);
     setUploadedLibraryBooks(next);
     window.dispatchEvent(new Event('hcds-library-updated'));
     flashBanner('Đã gỡ đầu sách tải lên khỏi Thư viện Book World.');
+  };
+
+  const handleReplaceBookCover = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = replaceCoverBookId;
+    if (replaceBookCoverRef.current) replaceBookCoverRef.current.value = '';
+    setReplaceCoverBookId(null);
+    if (!file || !targetId) return;
+    if (!file.type.startsWith('image/')) {
+      setAdminUploadErr('Ảnh bìa phải là tệp hình ảnh (.jpg, .png, .webp).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAdminUploadErr('Ảnh bìa nên nhỏ hơn 5MB.');
+      return;
+    }
+    try {
+      const next = await updateUploadedBookCover(targetId, file);
+      setUploadedLibraryBooks(next);
+      window.dispatchEvent(new Event('hcds-library-updated'));
+      flashBanner('Đã cập nhật ảnh bìa sách mới thành công!');
+    } catch (err) {
+      setAdminUploadErr(err instanceof Error ? err.message : 'Không thể cập nhật ảnh bìa.');
+    }
   };
 
   const persistRolesOnServer = async (nextAdmins: string[], nextViewers: string[], successMsg: string) => {
@@ -722,6 +1052,203 @@ export function AdminModal({
         {/* Scrollable Content */}
         {!isAuthenticated ? (
           <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-8 sm:py-10 flex items-center justify-center bg-gradient-to-b from-[#EAF4FF] via-[#F4F9FF] to-[#FFFFFF]">
+            {authViewMode === 'forgot' ? (
+              <div className="w-full max-w-md bg-white rounded-[26px] border-2 border-[#BFDBFE] shadow-[0_18px_42px_rgba(11,45,115,0.14)] p-6 sm:p-8 space-y-4">
+                <div className="space-y-1.5 text-center">
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#08307E] to-[#1D4ED8] text-[#FFE57F] shadow-md flex items-center justify-center mx-auto">
+                    <RotateCcw className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <h3 className="font-display text-xl sm:text-2xl font-extrabold text-[#0B2D73]">
+                    Quên &amp; Cài lại Mật khẩu
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    Nhập Email quản trị cùng Mã khôi phục để cài lại mật khẩu mới trên máy chủ.
+                  </p>
+                </div>
+
+                {resetSuccessInfo ? (
+                  <div className="space-y-4">
+                    <div
+                      role="status"
+                      className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 space-y-2 text-xs sm:text-sm text-emerald-900"
+                    >
+                      <p className="font-bold flex items-center gap-1.5">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                        <span>Đã cài lại mật khẩu thành công!</span>
+                      </p>
+                      <p className="text-xs text-emerald-800 leading-relaxed">
+                        Tài khoản <strong>{resetSuccessInfo.email}</strong> đã được cập nhật mật khẩu mới và tự động đăng xuất khỏi các phiên cũ.
+                      </p>
+                    </div>
+
+                    {resetSuccessInfo.newRecoveryCode && (
+                      <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/90 p-4 space-y-2">
+                        <p className="text-xs font-extrabold text-amber-900">
+                          Mã khôi phục dự phòng mới (chỉ hiển thị 1 lần — hãy lưu lại):
+                        </p>
+                        <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-amber-200 px-3 py-2">
+                          <code className="font-mono text-sm font-extrabold text-[#0B2D73] tracking-wider select-all">
+                            {resetSuccessInfo.newRecoveryCode}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCode(resetSuccessInfo.newRecoveryCode)}
+                            className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{copiedRecoveryCode ? 'Đã chép' : 'Sao chép'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginEmailInput(resetSuccessInfo.email);
+                        setLoginPasswordInput('');
+                        setLoginError(null);
+                        setResetSuccessInfo(null);
+                        setAuthViewMode('login');
+                      }}
+                      className="w-full min-h-[46px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 text-[#0B224C] border border-[#D97706]/40 shadow-[0_8px_18px_rgba(245,158,11,0.34)] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>Đăng nhập bằng mật khẩu mới</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleResetPasswordSubmit} className="space-y-3.5">
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/75 px-3.5 py-2.5 text-[11.5px] text-[#0B2D73] leading-relaxed space-y-1">
+                      <p>
+                        <strong>Cách lấy Mã khôi phục:</strong> dùng mã dự phòng cá nhân (dạng <code className="font-mono font-bold">RP-XXXX-XXXX-XXXX</code>) đã lưu khi tạo tài khoản, hoặc mã <code className="font-mono font-bold">ADMIN_RECOVERY_CODE</code> cài trong <strong>Settings → Secrets</strong>.
+                      </p>
+                      <p className="text-slate-600">
+                        Với tài khoản được phân quyền phụ, Admin gốc cũng có thể bấm <strong>Đặt lại MK</strong> trực tiếp trong mục Phân quyền.
+                      </p>
+                    </div>
+
+                    {resetError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2"
+                      >
+                        <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                        <span>{resetError}</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label htmlFor="admin-reset-email" className="block text-xs font-bold text-[#0B2D73]">
+                        Email quản trị viên
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                        <input
+                          id="admin-reset-email"
+                          type="email"
+                          required
+                          autoFocus
+                          value={resetEmailInput}
+                          onChange={(e) => setResetEmailInput(e.target.value)}
+                          placeholder="Ví dụ: quantri@truonghoc.edu.vn"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="admin-reset-code" className="block text-xs font-bold text-[#0B2D73]">
+                        Mã khôi phục (Recovery Code)
+                      </label>
+                      <div className="relative">
+                        <ShieldCheck className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                        <input
+                          id="admin-reset-code"
+                          type="text"
+                          required
+                          autoComplete="one-time-code"
+                          value={resetCodeInput}
+                          onChange={(e) => setResetCodeInput(e.target.value)}
+                          placeholder="RP-XXXX-XXXX-XXXX hoặc mã khôi phục"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="admin-reset-new-pw" className="block text-xs font-bold text-[#0B2D73]">
+                        Mật khẩu mới (tối thiểu 6 ký tự)
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                        <input
+                          id="admin-reset-new-pw"
+                          type={resetShowPw ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={resetNewPwInput}
+                          onChange={(e) => setResetNewPwInput(e.target.value)}
+                          placeholder="Nhập mật khẩu mới..."
+                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setResetShowPw((s) => !s)}
+                          aria-label={resetShowPw ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-[#0B2D73] cursor-pointer"
+                        >
+                          {resetShowPw ? (
+                            <EyeOff className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="admin-reset-confirm-pw" className="block text-xs font-bold text-[#0B2D73]">
+                        Xác nhận mật khẩu mới
+                      </label>
+                      <input
+                        id="admin-reset-confirm-pw"
+                        type={resetShowPw ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={resetConfirmPwInput}
+                        onChange={(e) => setResetConfirmPwInput(e.target.value)}
+                        placeholder="Nhập lại mật khẩu mới..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={resetBusy}
+                      className="w-full min-h-[46px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 disabled:opacity-60 text-[#0B224C] border border-[#D97706]/40 shadow-[0_8px_18px_rgba(245,158,11,0.34)] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>{resetBusy ? 'Đang cài lại mật khẩu...' : 'Xác nhận cài lại mật khẩu'}</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthViewMode('login');
+                        setResetError(null);
+                      }}
+                      className="w-full py-2 text-xs font-bold text-[#1D4ED8] hover:underline inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Quay lại đăng nhập</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            ) : (
             <form
               onSubmit={handleAdminEmailLogin}
               className="w-full max-w-md bg-white rounded-[26px] border-2 border-[#BFDBFE] shadow-[0_18px_42px_rgba(11,45,115,0.14)] p-6 sm:p-8 space-y-4"
@@ -746,13 +1273,13 @@ export function AdminModal({
 
               {isFirstAdminSetup && !authStatusLoading && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-xs text-[#0B2D73] leading-relaxed">
-                  <strong>Thiết lập lần đầu:</strong> Tài khoản đầu tiên sẽ trở thành Quản trị viên gốc và được bảo vệ bằng mật khẩu mã hóa trên máy chủ.
+                  <strong>Thiết lập lần đầu:</strong> Tài khoản đầu tiên sẽ trở thành Quản trị viên gốc và được cấp kèm <strong>Mã khôi phục dự phòng</strong> phòng khi quên mật khẩu.
                 </div>
               )}
 
               {needsInvitedPasswordSetup && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
-                  Tài khoản <strong>{loginEmailInput.trim().toLowerCase()}</strong> lần đầu đăng nhập. Vui lòng nhập thêm ô <strong>Xác nhận mật khẩu</strong> bên dưới để lưu mật khẩu của bạn.
+                  Tài khoản <strong>{loginEmailInput.trim().toLowerCase()}</strong> lần đầu đăng nhập hoặc vừa được đặt lại mật khẩu. Vui lòng nhập thêm ô <strong>Xác nhận mật khẩu</strong> bên dưới để lưu mật khẩu mới.
                 </div>
               )}
 
@@ -790,9 +1317,25 @@ export function AdminModal({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="admin-login-password" className="block text-xs font-bold text-[#0B2D73]">
-                  {needsPasswordCreation ? 'Tạo mật khẩu quản trị (tối thiểu 6 ký tự)' : 'Mật khẩu'}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="admin-login-password" className="block text-xs font-bold text-[#0B2D73]">
+                    {needsPasswordCreation ? 'Tạo mật khẩu quản trị (tối thiểu 6 ký tự)' : 'Mật khẩu'}
+                  </label>
+                  {!isFirstAdminSetup && !needsInvitedPasswordSetup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetEmailInput(loginEmailInput.trim());
+                        setResetError(null);
+                        setResetSuccessInfo(null);
+                        setAuthViewMode('forgot');
+                      }}
+                      className="text-xs font-bold text-[#1D4ED8] hover:underline cursor-pointer"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   <input
@@ -856,10 +1399,28 @@ export function AdminModal({
                 </span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
+
+              {!isFirstAdminSetup && !needsInvitedPasswordSetup && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetEmailInput(loginEmailInput.trim());
+                      setResetError(null);
+                      setResetSuccessInfo(null);
+                      setAuthViewMode('forgot');
+                    }}
+                    className="text-xs font-semibold text-slate-600 hover:text-[#1D4ED8] transition-colors cursor-pointer"
+                  >
+                    Quên mật khẩu quản trị? <span className="font-bold text-[#1D4ED8] underline">Cài lại ngay</span>
+                  </button>
+                </div>
+              )}
             </form>
+            )}
           </div>
         ) : (
-        <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-5">
+        <div ref={adminScrollRef} className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-5">
           {/* Session Info + Live Inline Metrics + Action Buttons */}
           <div className="pb-5 border-b border-slate-200 space-y-3">
             <div className="space-y-1.5 text-xs sm:text-sm">
@@ -910,27 +1471,61 @@ export function AdminModal({
                 <span>Đồng bộ Top 5</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadCsv}
-                className="px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
-              >
-                <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-                <span>Xuất Excel Thống kê</span>
-              </button>
-
-              {!(configuredViaEnv && isPrimaryAdmin) && (
+              {activeRole === 'admin' && (
                 <button
                   type="button"
                   onClick={() => {
-                    setShowChangePw((s) => !s);
-                    setChangePwErr(null);
+                    setExcelUploaderTarget(tab === 'library' ? 'books' : 'students');
+                    setShowExcelUploader((s) => !s);
+                    setShowChangePw(false);
+                    setShowRecoveryDrawer(false);
                   }}
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1D3E8A] hover:bg-[#152F6E] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
                 >
-                  <KeyRound className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  <span>Đổi mật khẩu</span>
+                  <Upload className="w-4 h-4" aria-hidden="true" />
+                  <span>Đẩy file Excel lên</span>
                 </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleDownloadXlsx()}
+                className="px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                <span>Xuất Excel (.xlsx)</span>
+              </button>
+
+              {!(configuredViaEnv && isPrimaryAdmin) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowChangePw((s) => !s);
+                      setShowRecoveryDrawer(false);
+                      setShowExcelUploader(false);
+                      setChangePwErr(null);
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                    <span>Đổi mật khẩu</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRecoveryDrawer((s) => !s);
+                      setShowChangePw(false);
+                      setShowExcelUploader(false);
+                      setRecoveryErr(null);
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs sm:text-sm font-semibold text-amber-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                    <span>Mã khôi phục</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -941,6 +1536,96 @@ export function AdminModal({
                 Đăng xuất
               </button>
             </div>
+
+            {showExcelUploader && activeRole === 'admin' && (
+              <AdminExcelUploadPanel
+                key={excelUploaderTarget}
+                initialTarget={excelUploaderTarget}
+                defaultShelfId={adminUploadShelf}
+                uploadedBy={`Admin (${sessionEmail || 'Quản trị viên'})`}
+                onClose={() => setShowExcelUploader(false)}
+                onStudentsImported={(summaryMsg) => {
+                  setRefreshTick((t) => t + 1);
+                  onDataUpdated();
+                  flashBanner(summaryMsg);
+                }}
+                onBooksImported={(nextBooks, summaryMsg) => {
+                  setUploadedLibraryBooks(nextBooks);
+                  window.dispatchEvent(new Event('hcds-library-updated'));
+                  flashBanner(summaryMsg);
+                }}
+              />
+            )}
+
+            {freshRecoveryCode && (
+              <div className="rounded-xl border-2 border-amber-300 bg-amber-50/95 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs font-extrabold text-amber-950">
+                    Mã khôi phục mật khẩu dự phòng (chỉ hiển thị 1 lần — hãy sao chép &amp; lưu lại để dùng khi quên mật khẩu):
+                  </p>
+                  <code className="inline-block px-3 py-1 rounded-lg bg-white border border-amber-200 font-mono text-sm font-extrabold text-[#0B2D73] tracking-wider select-all">
+                    {freshRecoveryCode}
+                  </code>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCode(freshRecoveryCode)}
+                    className="px-3 py-1.5 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{copiedRecoveryCode ? 'Đã sao chép' : 'Sao chép mã'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFreshRecoveryCode(null)}
+                    className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                  >
+                    Đã lưu
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showRecoveryDrawer && (
+              <form
+                onSubmit={handleRegenerateRecoveryCode}
+                className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-3"
+              >
+                <p className="text-xs font-bold text-[#0F244D]">
+                  Tạo Mã khôi phục mật khẩu mới cho {sessionEmail} (mã cũ nếu có sẽ bị hủy)
+                </p>
+                {recoveryErr && (
+                  <p className="text-xs text-rose-700 font-semibold">{recoveryErr}</p>
+                )}
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="password"
+                    required
+                    value={recoveryPwInput}
+                    onChange={(e) => setRecoveryPwInput(e.target.value)}
+                    placeholder="Nhập mật khẩu hiện tại để xác nhận..."
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={recoveryBusy}
+                      className="px-3.5 py-2 rounded-lg bg-[#1D3E8A] hover:bg-[#152F6E] disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      {recoveryBusy ? 'Đang tạo...' : 'Tạo mã mới'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRecoveryDrawer(false)}
+                      className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-600 text-xs font-semibold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
 
             {showChangePw && (
               <form
@@ -1043,18 +1728,28 @@ export function AdminModal({
                     Bảng Xếp Hạng Reader FSC Theo Số Sách Đã Đọc
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Tính thứ hạng theo tổng số sách học sinh đã đọc (nhiều sách hơn xếp trên) và xuất file Excel (.csv).
+                    Tính thứ hạng theo tổng số sách học sinh đã đọc (nhiều sách hơn xếp trên) và xuất file Excel (.xlsx / .csv).
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleDownloadCsv}
-                  className="px-3.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-800 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Xuất bảng xếp hạng (.csv)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadXlsx()}
+                    className="px-3.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-800 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Xuất Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadCsv}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Xuất .csv</span>
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -1294,28 +1989,50 @@ export function AdminModal({
                   {rosterMessage && <p className="text-xs text-emerald-700 font-medium">{rosterMessage}</p>}
                 </form>
 
-                <div className="lg:col-span-4 rounded-xl border border-dashed border-slate-300 bg-white p-4 flex flex-col justify-between gap-2">
+                <div className="lg:col-span-4 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] p-4 flex flex-col justify-between gap-2.5">
                   <div>
-                    <p className="text-xs font-bold text-[#0F244D]">Nhập nhanh từ file CSV</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Mỗi dòng gồm: MãID, Họ và tên, Lớp (VD: FHU20209, Trần Minh An, 5A1)
+                    <p className="text-xs font-bold text-[#0F244D] flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                      <span>Đẩy file Excel (.xlsx / .csv)</span>
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                      Tự nhận diện cột: Mã HS, Họ và tên, Lớp, Năm học, Giới tính.
                     </p>
                   </div>
                   <input
                     ref={csvFileRef}
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                     onChange={handleImportCsvRoster}
                     className="hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => csvFileRef.current?.click()}
-                    className="w-full px-3.5 py-2 rounded-lg border border-[#1D3E8A] text-[#1D3E8A] hover:bg-blue-50 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Chọn tệp DS Học sinh (.csv)</span>
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => csvFileRef.current?.click()}
+                      className="w-full px-3.5 py-2 rounded-lg bg-[#1D3E8A] text-white hover:bg-[#152F6E] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Chọn file Excel (.xlsx / .csv)</span>
+                    </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void downloadStudentsTemplateXlsx(getCurrentSchoolYear())}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" aria-hidden="true" />
+                        <span>Tải file mẫu (.xlsx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openExcelUploader('students')}
+                        className="text-[11px] font-bold text-[#1D4ED8] hover:underline cursor-pointer"
+                      >
+                        Mở bảng xem trước
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1369,9 +2086,17 @@ export function AdminModal({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-bold text-[#0F244D]">
                     <Upload className="w-4 h-4 text-[#1D3E8A]" aria-hidden="true" />
-                    <span>Tải file sách PDF vào 6 Tủ sách Book World</span>
+                    <span>Đẩy sách lên 6 Danh mục (Tủ sách) Book World</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShelfPromptAction('excel-books')}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-600/50 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Đẩy Excel Danh mục sách (.xlsx)</span>
+                    </button>
                     <input
                       ref={adminPdfCatalogRef}
                       type="file"
@@ -1382,7 +2107,7 @@ export function AdminModal({
                     <button
                       type="button"
                       disabled={adminUploadBusy}
-                      onClick={() => adminPdfCatalogRef.current?.click()}
+                      onClick={() => setShelfPromptAction('pdf-catalog')}
                       className="px-3 py-1.5 rounded-lg border border-[#1D3E8A] text-[#1D3E8A] bg-white hover:bg-blue-50 disabled:opacity-60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1391,17 +2116,99 @@ export function AdminModal({
                   </div>
                 </div>
 
+                {/* Explicit Category Prompt Modal when uploading books */}
+                {shelfPromptAction && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Chọn danh mục sách muốn đẩy lên"
+                    className="fixed inset-0 z-[60] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+                  >
+                    <div className="bg-white w-full max-w-xl rounded-2xl border-2 border-[#BFDBFE] shadow-2xl p-5 sm:p-6 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                            CHỌN DANH MỤC THƯ VIỆN
+                          </p>
+                          <h3 className="font-display text-lg font-extrabold text-[#0F244D] mt-0.5">
+                            Bạn muốn đẩy sách vào danh mục nào?
+                          </h3>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            {shelfPromptAction === 'excel-books'
+                              ? 'Chọn 1 trong 6 danh mục bên dưới để mở khung đẩy file Excel vào đúng tủ sách đó.'
+                              : shelfPromptAction === 'pdf-catalog'
+                                ? 'Chọn 1 trong 6 danh mục bên dưới để chọn file PDF danh mục cho tủ sách đó.'
+                                : 'Chọn 1 trong 6 danh mục bên dưới để lưu cuốn sách PDF này vào đúng tủ sách.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShelfPromptAction(null)}
+                          aria-label="Đóng hộp thoại chọn danh mục"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {BOOK_SHELVES.map((s) => {
+                          const isCurrent = adminUploadShelf === s.id;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handlePickShelfForUpload(s.id)}
+                              className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                                isCurrent
+                                  ? 'border-[#1D3E8A] bg-[#EFF6FF]'
+                                  : 'border-slate-200 bg-white hover:border-[#2563EB] hover:bg-blue-50/50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="font-mono text-[10px] font-bold text-[#1D4ED8]">
+                                  DANH MỤC 0{s.order}
+                                </p>
+                                <p className="font-display text-sm font-extrabold text-[#0F244D] truncate">
+                                  {s.shortTitle}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">{s.tagline}</p>
+                              </div>
+                              <ArrowRight className="w-4 h-4 text-[#1D3E8A] shrink-0" aria-hidden="true" />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShelfPromptAction(null)}
+                          className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleAdminUploadBook} className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     <select
                       value={adminUploadShelf}
-                      onChange={(e) => setAdminUploadShelf(e.target.value as BookShelfId)}
-                      aria-label="Chọn tủ sách"
-                      className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                      onChange={(e) => setAdminUploadShelf(e.target.value as BookShelfId | '')}
+                      aria-label="Chọn danh mục (tủ sách)"
+                      className={`px-3 py-2 rounded-lg border bg-white text-xs font-semibold ${
+                        adminUploadShelf
+                          ? 'border-emerald-400 text-[#0F244D]'
+                          : 'border-amber-400 text-amber-900 bg-amber-50/40'
+                      }`}
                     >
+                      <option value="">-- Chọn danh mục (tủ sách) * --</option>
                       {BOOK_SHELVES.map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.title}
+                          0{s.order}. {s.title}
                         </option>
                       ))}
                     </select>
@@ -1524,29 +2331,64 @@ export function AdminModal({
 
                 {uploadedLibraryBooks.length > 0 && (
                   <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                    <input
+                      ref={replaceBookCoverRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handleReplaceBookCover(e)}
+                      className="hidden"
+                    />
                     {uploadedLibraryBooks.map((b) => {
-                      const shelfLabel =
-                        BOOK_SHELVES.find((s) => s.id === b.shelfIds[0])?.shortTitle ?? 'Book World';
+                      const currentShelfId = b.shelfIds[0] ?? 'thieu-nhi';
                       return (
-                        <div key={b.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-                          <div className="min-w-0">
-                            <p className="font-bold text-slate-900 truncate">{b.title}</p>
-                            <p className="text-slate-500 truncate">
-                              <span className="font-semibold text-[#1D3E8A]">{shelfLabel}</span>
-                              <span aria-hidden="true"> · </span>
-                              {b.author}
-                              {b.publisher ? ` · ${b.publisher}` : ''}
-                              {b.fileName ? ` · ${getFileExtensionBadge(b.fileName)} (${formatFileSize(b.fileSize)})` : ''}
-                            </p>
+                        <div key={b.id} className="px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <AdminBookThumb book={b} />
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 truncate">{b.title}</p>
+                              <p className="text-slate-500 truncate">
+                                {b.author}
+                                {b.publisher ? ` · ${b.publisher}` : ''}
+                                {b.fileName ? ` · ${getFileExtensionBadge(b.fileName)}${b.fileSize > 0 ? ` (${formatFileSize(b.fileSize)})` : ''}` : ''}
+                              </p>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleAdminRemoveUploadedBook(b.id)}
-                            aria-label={`Gỡ sách ${b.title}`}
-                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <select
+                              value={currentShelfId}
+                              onChange={(e) =>
+                                handleChangeUploadedBookShelf(b.id, e.target.value as BookShelfId)
+                              }
+                              aria-label={`Đổi danh mục cho ${b.title}`}
+                              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-[#93C5FD] text-[11px] font-bold text-[#1D3E8A] cursor-pointer max-w-[165px]"
+                            >
+                              {BOOK_SHELVES.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  0{s.order}. {s.shortTitle}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplaceCoverBookId(b.id);
+                                replaceBookCoverRef.current?.click();
+                              }}
+                              title="Chọn ảnh bìa mới cho cuốn sách này"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-[#93C5FD] text-slate-700 hover:text-[#1D3E8A] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Đổi bìa</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminRemoveUploadedBook(b.id)}
+                              aria-label={`Gỡ sách ${b.title}`}
+                              className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1670,15 +2512,28 @@ export function AdminModal({
                             : 'Toàn quyền quản trị hệ thống (đăng nhập bằng Email & Mật khẩu)'}
                         </p>
                       </div>
-                      {!isPrimary && adminEmails.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAdminEmail(email)}
-                          aria-label={`Thu hồi quyền Admin của ${email}`}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
+                      {!isPrimary && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleResetMemberPassword(email)}
+                            title="Đặt lại mật khẩu để tài khoản này tạo mật khẩu mới khi đăng nhập"
+                            className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Đặt lại MK</span>
+                          </button>
+                          {adminEmails.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAdminEmail(email)}
+                              aria-label={`Thu hồi quyền Admin của ${email}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -1727,14 +2582,25 @@ export function AdminModal({
                         <p className="text-sm font-semibold text-slate-900">{email}</p>
                         <p className="text-xs text-slate-500">Quyền xem thống kê và xuất báo cáo</p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveViewerEmail(email)}
-                        aria-label={`Thu hồi quyền Người xem của ${email}`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleResetMemberPassword(email)}
+                          title="Đặt lại mật khẩu để người xem này tạo mật khẩu mới khi đăng nhập"
+                          className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Đặt lại MK</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveViewerEmail(email)}
+                          aria-label={`Thu hồi quyền Người xem của ${email}`}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

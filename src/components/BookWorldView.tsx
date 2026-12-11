@@ -27,7 +27,6 @@ import type {
 } from '../types/passport';
 import {
   BOOK_SHELVES,
-  LIBRARY_BOOKS,
   addInspirePost,
   getFavoriteBookIds,
   getInspirePosts,
@@ -44,6 +43,7 @@ import {
   getBookFileBlob,
   getFileExtensionBadge,
   getUploadedBooks,
+  loadCoverBlobObjectUrl,
   type UploadedBookMeta,
 } from '../data/bookFileStorage';
 
@@ -79,27 +79,44 @@ function BookCoverArt({
   size?: 'sm' | 'md' | 'lg';
 }) {
   const uploaded = isUploadedBook(book) ? book : null;
+  const [blobCoverUrl, setBlobCoverUrl] = useState<string | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setImgFailed(false);
+    if (!uploaded?.coverBlobKey) {
+      setBlobCoverUrl(null);
+      return;
+    }
+    void loadCoverBlobObjectUrl(uploaded.coverBlobKey).then((url) => {
+      if (active) setBlobCoverUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uploaded?.coverBlobKey, uploaded?.coverImageUrl]);
+
   const sizeClass =
     size === 'lg'
-      ? 'w-[176px] h-[246px]'
+      ? 'w-[184px] h-[256px]'
       : size === 'sm'
-        ? 'w-[78px] h-[108px]'
-        : 'w-[116px] h-[162px]';
+        ? 'w-[80px] h-[110px]'
+        : 'w-[120px] h-[168px]';
 
-  if (uploaded?.coverImageUrl) {
+  const resolvedCoverSrc = blobCoverUrl || uploaded?.coverImageUrl;
+
+  if (resolvedCoverSrc && !imgFailed) {
     return (
       <div
-        className={`${sizeClass} relative shrink-0 rounded-r-[12px] rounded-l-[4px] overflow-hidden shadow-[6px_8px_18px_rgba(12,35,64,0.28)] border border-white/60 bg-slate-100`}
+        className={`${sizeClass} relative shrink-0 rounded-[10px] overflow-hidden shadow-[4px_8px_18px_rgba(12,35,64,0.22)] border border-slate-200/90 bg-white flex items-center justify-center`}
       >
         <img
-          src={uploaded.coverImageUrl}
+          src={resolvedCoverSrc}
           alt={`Bìa sách ${book.title}`}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-black/35 via-white/15 to-transparent"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-contain"
         />
       </div>
     );
@@ -270,10 +287,7 @@ export function BookWorldView({
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [failedShelfImgs, setFailedShelfImgs] = useState<Record<string, boolean>>({});
 
-  const allCatalogBooks: AnyLibraryBook[] = useMemo(
-    () => [...uploadedBooks, ...LIBRARY_BOOKS],
-    [uploadedBooks]
-  );
+  const allCatalogBooks: AnyLibraryBook[] = uploadedBooks;
 
   const readBookMap = useMemo(() => {
     const map = new Map<string, BookRecord>();
@@ -576,7 +590,9 @@ export function BookWorldView({
                           <p className="text-xs text-slate-600">
                             {book.author} · {book.genre}
                           </p>
-                          <p className="text-xs text-slate-600 line-clamp-2">{book.shortDesc}</p>
+                          <p className="text-xs text-slate-600 whitespace-pre-line line-clamp-3 leading-relaxed">
+                            {book.shortDesc}
+                          </p>
                           <div className="pt-1.5 flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -894,21 +910,34 @@ export function BookWorldView({
           {filteredShelfBooks.length === 0 ? (
             <div className="bg-white/95 rounded-[22px] border border-[#DCEBFA] p-10 text-center space-y-3">
               <BookOpen className="w-10 h-10 text-sky-400 mx-auto" aria-hidden="true" />
-              <p className="font-display text-base font-bold text-[#0F2F6B]">
-                Chưa có đầu sách nào khớp với bộ lọc hiện tại.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setShelfSearch('');
-                  setSelectedGenre('ALL');
-                  setOnlyFavorites(false);
-                  setOnlyRead(false);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer"
-              >
-                Hiển thị lại toàn bộ tủ sách
-              </button>
+              {booksInActiveShelf.length === 0 ? (
+                <>
+                  <p className="font-display text-base font-bold text-[#0F2F6B]">
+                    Tủ sách này hiện chưa có đầu sách nào được tải lên.
+                  </p>
+                  <p className="text-xs text-slate-600 max-w-md mx-auto">
+                    Quản trị viên có thể đẩy file Excel danh mục hoặc file PDF vào tủ sách này từ Trang Quản Trị.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-display text-base font-bold text-[#0F2F6B]">
+                    Chưa có đầu sách nào khớp với bộ lọc hiện tại.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShelfSearch('');
+                      setSelectedGenre('ALL');
+                      setOnlyFavorites(false);
+                      setOnlyRead(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Hiển thị lại toàn bộ tủ sách
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -965,7 +994,7 @@ export function BookWorldView({
                           <span className="font-mono">{book.pagesLabel || book.pages} trang</span>
                         </p>
 
-                        <p className="text-xs text-slate-600 leading-relaxed line-clamp-3 pt-0.5">
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line max-h-44 overflow-y-auto pr-1 pt-0.5">
                           {book.shortDesc}
                         </p>
 
@@ -1438,7 +1467,9 @@ export function BookWorldView({
                 <h4 className="font-display text-sm font-extrabold text-[#0F2F6B]">
                   Giới thiệu nội dung
                 </h4>
-                <p className="text-sm text-slate-700 leading-relaxed">{detailBook.fullSummary}</p>
+                <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                  {detailBook.fullSummary}
+                </p>
               </div>
 
               <div className="space-y-2">

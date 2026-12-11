@@ -8,6 +8,10 @@ export interface UploadedBookMeta extends LibraryBookItem {
   fileType: string;
   fileSize: number;
   coverImageUrl?: string;
+  /** IndexedDB key for an embedded/uploaded cover image blob */
+  coverBlobKey?: string;
+  /** True when summary text came verbatim from the uploaded file */
+  hasCustomSummary?: boolean;
   uploadedBy: string;
   uploadedAt: string;
 }
@@ -85,6 +89,85 @@ export async function deleteBookFileBlob(bookId: string): Promise<void> {
   } catch {
     // ignore cleanup errors
   }
+}
+
+const coverBlobUrlCache = new Map<string, string>();
+
+export async function saveCoverImageBlob(blob: Blob): Promise<string> {
+  const key = `cov-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await saveBookFileBlob(key, blob);
+  return key;
+}
+
+export async function loadCoverBlobObjectUrl(coverBlobKey: string): Promise<string | null> {
+  if (!coverBlobKey) return null;
+  const cached = coverBlobUrlCache.get(coverBlobKey);
+  if (cached) return cached;
+  const blob = await getBookFileBlob(coverBlobKey);
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  coverBlobUrlCache.set(coverBlobKey, url);
+  return url;
+}
+
+export function revokeCachedCoverUrl(coverBlobKey?: string): void {
+  if (!coverBlobKey) return;
+  const cached = coverBlobUrlCache.get(coverBlobKey);
+  if (cached) {
+    URL.revokeObjectURL(cached);
+    coverBlobUrlCache.delete(coverBlobKey);
+  }
+}
+
+export async function updateUploadedBookCover(
+  bookId: string,
+  coverFile: File
+): Promise<UploadedBookMeta[]> {
+  const current = getUploadedBooks();
+  const idx = current.findIndex((b) => b.id === bookId);
+  if (idx === -1) return current;
+
+  const newKey = await saveCoverImageBlob(coverFile);
+  const oldKey = current[idx].coverBlobKey;
+  if (oldKey) {
+    revokeCachedCoverUrl(oldKey);
+    await deleteBookFileBlob(oldKey);
+  }
+
+  const next = [...current];
+  next[idx] = {
+    ...next[idx],
+    coverBlobKey: newKey,
+    coverImageUrl: undefined,
+  };
+  try {
+    window.localStorage.setItem(STORAGE_KEY_UPLOADED_BOOKS, JSON.stringify(next));
+  } catch {
+    throw new Error('Bộ nhớ trình duyệt đã đầy, hãy xóa bớt mục cũ trước khi cập nhật.');
+  }
+  return next;
+}
+
+export function updateUploadedBookShelf(
+  bookId: string,
+  shelfId: BookShelfId
+): UploadedBookMeta[] {
+  const current = getUploadedBooks();
+  const idx = current.findIndex((b) => b.id === bookId);
+  if (idx === -1) return current;
+
+  const next = [...current];
+  next[idx] = {
+    ...next[idx],
+    shelfIds: [shelfId],
+    cover: SHELF_COVER_PRESETS[shelfId],
+  };
+  try {
+    window.localStorage.setItem(STORAGE_KEY_UPLOADED_BOOKS, JSON.stringify(next));
+  } catch {
+    throw new Error('Không thể lưu thay đổi danh mục sách vào bộ nhớ trình duyệt.');
+  }
+  return next;
 }
 
 export function getUploadedBooks(): UploadedBookMeta[] {
@@ -190,6 +273,7 @@ export async function uploadBookToLibrary(input: {
     fullSummary:
       input.shortDesc.trim() ||
       `Tệp sách "${input.title.trim()}" (${input.file.name}) đã được lưu trữ trực tiếp trong Thư viện Book World. Học sinh có thể mở đọc trực tiếp hoặc tải về máy để nghiên cứu và Check-in AI Reading Passport - Hộ chiếu sách thông minh.`,
+    hasCustomSummary: input.shortDesc.trim().length > 0,
     highlights: [
       `Định dạng tệp gốc: ${input.file.name}`,
       ...(input.publisher?.trim() ? [`Nhà xuất bản: ${input.publisher.trim()}`] : []),
@@ -319,6 +403,194 @@ export function importCatalogBooksFromCsv(input: {
   return { added: newEntries.length, books: next };
 }
 
+export interface ExcelCatalogBookInput {
+  title: string;
+  author: string;
+  publisher?: string;
+  year?: string;
+  pages?: string;
+  genre?: string;
+  summary?: string;
+  shelfId?: BookShelfId;
+  coverImageUrl?: string;
+  coverImageBlob?: Blob;
+}
+
+export async function importCatalogBooksFromExcel(input: {
+  items: ExcelCatalogBookInput[];
+  defaultShelfId: BookShelfId;
+  fileName: string;
+  uploadedBy: string;
+  overwriteExisting?: boolean;
+  overrideShelf?: boolean;
+}): Promise<{
+  added: number;
+  updated: number;
+  skippedDuplicates: number;
+  coversImported: number;
+  books: UploadedBookMeta[];
+}> {
+  const { overwriteExisting = true, overrideShelf = true } = input;
+  const existing = [...getUploadedBooks()];
+  const existingIndexByKey = new Map<string, number>();
+  const existingIndexByTitle = new Map<string, number>();
+
+  existing.forEach((b, idx) => {
+    const tKey = b.title.trim().toLowerCase();
+    const fullKey = `${tKey}::${b.author.trim().toLowerCase()}`;
+    existingIndexByKey.set(fullKey, idx);
+    if (!existingIndexByTitle.has(tKey)) {
+      existingIndexByTitle.set(tKey, idx);
+    }
+  });
+
+  const baseTime = Date.now();
+  const newEntries: UploadedBookMeta[] = [];
+  const seenInBatch = new Set<string>();
+  let updated = 0;
+  let skippedDuplicates = 0;
+  let coversImported = 0;
+
+  for (let idx = 0; idx < input.items.length; idx += 1) {
+    const item = input.items[idx];
+    const title = item.title.trim();
+    if (!title) continue;
+    const author = item.author.trim() || 'Nhiều tác giả';
+    const titleKey = title.toLowerCase();
+    const dedupKey = `${titleKey}::${author.toLowerCase()}`;
+    if (seenInBatch.has(dedupKey)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    seenInBatch.add(dedupKey);
+
+    const shelfId = overrideShelf ? input.defaultShelfId : (item.shelfId ?? input.defaultShelfId);
+    const publisher = item.publisher?.trim() || undefined;
+    const year = item.year?.trim() || String(new Date().getFullYear());
+    const pagesRaw = item.pages?.trim() || '';
+    const parsedPages = parseInt(pagesRaw, 10);
+    const pages = Number.isFinite(parsedPages) && parsedPages > 0 ? parsedPages : 160;
+    const genre = item.genre?.trim() || 'Danh mục Excel';
+    const rawSummary = item.summary?.trim() || '';
+    const hasCustomSummary = rawSummary.length > 0;
+    const summary =
+      rawSummary ||
+      `Đầu sách "${title}" của tác giả ${author}${publisher ? ` (${publisher})` : ''}.`;
+
+    const existingIdx =
+      existingIndexByKey.get(dedupKey) ??
+      (overwriteExisting ? existingIndexByTitle.get(titleKey) : undefined);
+
+    if (existingIdx !== undefined) {
+      if (!overwriteExisting) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      const prev = existing[existingIdx];
+      let nextCoverBlobKey = prev.coverBlobKey;
+      let nextCoverImageUrl = prev.coverImageUrl;
+
+      if (item.coverImageBlob) {
+        const savedKey = await saveCoverImageBlob(item.coverImageBlob);
+        if (prev.coverBlobKey) {
+          revokeCachedCoverUrl(prev.coverBlobKey);
+          await deleteBookFileBlob(prev.coverBlobKey);
+        }
+        nextCoverBlobKey = savedKey;
+        nextCoverImageUrl = undefined;
+        coversImported += 1;
+      } else if (item.coverImageUrl) {
+        if (prev.coverBlobKey) {
+          revokeCachedCoverUrl(prev.coverBlobKey);
+          await deleteBookFileBlob(prev.coverBlobKey);
+          nextCoverBlobKey = undefined;
+        }
+        nextCoverImageUrl = item.coverImageUrl;
+        coversImported += 1;
+      }
+
+      existing[existingIdx] = {
+        ...prev,
+        shelfIds: [shelfId],
+        title,
+        author: item.author.trim() || prev.author,
+        publisher: publisher ?? prev.publisher,
+        genre: item.genre?.trim() || prev.genre,
+        year: item.year?.trim() || prev.year,
+        pages: pagesRaw ? pages : prev.pages,
+        pagesLabel: pagesRaw || prev.pagesLabel,
+        shortDesc: hasCustomSummary ? rawSummary : prev.shortDesc,
+        fullSummary: hasCustomSummary ? rawSummary : prev.fullSummary,
+        hasCustomSummary: hasCustomSummary || prev.hasCustomSummary,
+        coverBlobKey: nextCoverBlobKey,
+        coverImageUrl: nextCoverImageUrl,
+        fileName: input.fileName,
+        uploadedBy: input.uploadedBy,
+        uploadedAt: new Date().toISOString(),
+      };
+      updated += 1;
+      continue;
+    }
+
+    let coverBlobKey: string | undefined;
+    let coverImageUrl: string | undefined;
+    if (item.coverImageBlob) {
+      coverBlobKey = await saveCoverImageBlob(item.coverImageBlob);
+      coversImported += 1;
+    } else if (item.coverImageUrl) {
+      coverImageUrl = item.coverImageUrl;
+      coversImported += 1;
+    }
+
+    newEntries.push({
+      id: `xls-book-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      isUploaded: true,
+      hasAttachedFile: false,
+      shelfIds: [shelfId],
+      title,
+      author,
+      publisher,
+      genre,
+      year,
+      pages,
+      pagesLabel: pagesRaw || undefined,
+      ageGroup: 'Dành cho học sinh',
+      shortDesc: summary,
+      fullSummary: summary,
+      hasCustomSummary,
+      highlights: [
+        ...(publisher ? [`Nhà xuất bản: ${publisher} (${year})`] : [`Năm xuất bản: ${year}`]),
+        `Số trang: ${pagesRaw || pages} trang`,
+        `Nguồn tệp Excel: ${input.fileName}`,
+      ],
+      cover: SHELF_COVER_PRESETS[shelfId],
+      coverBlobKey,
+      coverImageUrl,
+      fileName: input.fileName,
+      fileType: 'catalog/excel',
+      fileSize: 0,
+      uploadedBy: input.uploadedBy,
+      uploadedAt: new Date().toISOString(),
+    });
+  }
+
+  if (newEntries.length === 0 && updated === 0) {
+    if (skippedDuplicates > 0) {
+      return { added: 0, updated: 0, skippedDuplicates, coversImported, books: existing };
+    }
+    throw new Error('Không tìm thấy đầu sách hợp lệ nào trong tệp Excel.');
+  }
+
+  const next = [...newEntries, ...existing];
+  try {
+    window.localStorage.setItem(STORAGE_KEY_UPLOADED_BOOKS, JSON.stringify(next));
+  } catch {
+    throw new Error('Bộ nhớ trình duyệt đã đầy, hãy xóa bớt mục cũ trước khi nhập thêm.');
+  }
+  return { added: newEntries.length, updated, skippedDuplicates, coversImported, books: next };
+}
+
 export async function importCatalogBooksFromPdf(input: {
   file: File;
   shelfId: BookShelfId;
@@ -425,6 +697,13 @@ export async function removeUploadedBook(bookId: string): Promise<UploadedBookMe
     const stillReferenced = next.some((b) => (b.fileBlobKey || b.id) === blobKey);
     if (!stillReferenced) {
       await deleteBookFileBlob(blobKey);
+    }
+    if (target.coverBlobKey) {
+      const coverStillReferenced = next.some((b) => b.coverBlobKey === target.coverBlobKey);
+      if (!coverStillReferenced) {
+        revokeCachedCoverUrl(target.coverBlobKey);
+        await deleteBookFileBlob(target.coverBlobKey);
+      }
     }
   }
 
