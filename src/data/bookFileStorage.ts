@@ -189,7 +189,7 @@ export async function uploadBookToLibrary(input: {
       `Tệp sách ${input.file.name} được tải lên Thư viện Book World.`,
     fullSummary:
       input.shortDesc.trim() ||
-      `Tệp sách "${input.title.trim()}" (${input.file.name}) đã được lưu trữ trực tiếp trong Thư viện Book World. Học sinh có thể mở đọc trực tiếp hoặc tải về máy để nghiên cứu và Check-in Hộ Chiếu Đọc Sách.`,
+      `Tệp sách "${input.title.trim()}" (${input.file.name}) đã được lưu trữ trực tiếp trong Thư viện Book World. Học sinh có thể mở đọc trực tiếp hoặc tải về máy để nghiên cứu và Check-in AI Reading Passport - Hộ chiếu sách thông minh.`,
     highlights: [
       `Định dạng tệp gốc: ${input.file.name}`,
       ...(input.publisher?.trim() ? [`Nhà xuất bản: ${input.publisher.trim()}`] : []),

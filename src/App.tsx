@@ -319,7 +319,7 @@ export default function App() {
     setStats(updated.stats);
     setBooks(updated.books);
     refreshGlobalAggregates();
-    showToast('Đã cập nhật thông tin Hộ chiếu đọc sách thành công!');
+    showToast('Đã cập nhật thông tin AI Reading Passport - Hộ chiếu sách thông minh thành công!');
   };
 
   const handleUpdateOwnAvatar = (payload: {

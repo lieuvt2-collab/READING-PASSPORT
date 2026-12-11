@@ -171,9 +171,9 @@ export function LoginPassportView({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           <a
             href="#passport-entry"
-            className="font-display text-lg sm:text-xl font-extrabold tracking-wide bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent whitespace-nowrap shrink-0"
+            className="font-display text-sm sm:text-lg font-extrabold tracking-wide bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent whitespace-nowrap shrink-0"
           >
-            Hộ Chiếu Đọc Sách
+            AI Reading Passport - Hộ chiếu sách thông minh
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-sky-100">
@@ -226,7 +226,7 @@ export function LoginPassportView({
         {!heroFailed && (
           <img
             src={activeHeroBanner}
-            alt="Hộ Chiếu Đọc Sách — The Reading Passport"
+            alt="AI Reading Passport - Hộ chiếu sách thông minh"
             referrerPolicy="no-referrer"
             onError={() => setHeroFailed(true)}
             className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
@@ -246,14 +246,14 @@ export function LoginPassportView({
           <div className="flex items-center justify-center gap-2 sm:gap-3">
             <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
             <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.72)]">
-              HỘ CHIẾU ĐỌC SÁCH
+              AI READING PASSPORT
             </h1>
             <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
           </div>
 
           <div className="mt-2 px-6 sm:px-9 py-1 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
-            <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.14em] text-[#451A03]">
-              THE READING PASSPORT
+            <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.08em] text-[#451A03]">
+              HỘ CHIẾU SÁCH THÔNG MINH
             </span>
           </div>
 
@@ -312,10 +312,10 @@ export function LoginPassportView({
                   <LoginGoldenBookCrest />
 
                   <div className="space-y-1">
-                    <h2 className="font-display text-2xl font-extrabold leading-tight bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent">
-                      Sổ Hộ Chiếu
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold leading-tight bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent">
+                      AI Reading Passport
                       <br />
-                      Công Dân Đọc Sách
+                      Hộ chiếu sách thông minh
                     </h2>
                     <p className="font-mono text-[11px] tracking-[0.16em] text-sky-100/90">
                       NĂM HỌC {defaultSchoolYear}
@@ -355,7 +355,7 @@ export function LoginPassportView({
                     <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
                       {mode === 'login'
                         ? 'Nhập Họ và tên cùng Mã ID học sinh để cất cánh trên bản đồ đọc sách.'
-                        : 'Điền thông tin học sinh để tạo sổ Hộ Chiếu Đọc Sách cá nhân.'}
+                        : 'Điền thông tin học sinh để tạo AI Reading Passport - Hộ chiếu sách thông minh.'}
                     </p>
                   </div>
 
@@ -604,8 +604,8 @@ export function LoginPassportView({
                           {submitting
                             ? 'Đang mở Hộ chiếu...'
                             : mode === 'register'
-                              ? 'Kích hoạt & Vào Hộ chiếu'
-                              : 'Vào Hộ chiếu Đọc Sách'}
+                              ? 'Kích hoạt & Vào AI Reading Passport'
+                              : 'Vào AI Reading Passport'}
                         </span>
                         <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </button>

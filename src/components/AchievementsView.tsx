@@ -250,7 +250,7 @@ export function AchievementsView({
       ctx.textAlign = 'center';
       ctx.fillStyle = '#B45309';
       ctx.font = 'bold 20px sans-serif';
-      ctx.fillText('HỘ CHIẾU ĐỌC SÁCH · THE READING PASSPORT', 600, 122);
+      ctx.fillText('AI READING PASSPORT - HỘ CHIẾU SÁCH THÔNG MINH', 600, 122);
 
       ctx.fillStyle = '#0B2D73';
       ctx.font = 'bold 42px sans-serif';
@@ -323,7 +323,7 @@ export function AchievementsView({
 
       ctx.fillStyle = '#92400E';
       ctx.font = 'bold 18px sans-serif';
-      ctx.fillText(`Ngày chứng nhận: ${achievedDate}  ·  Đóng dấu Hộ Chiếu Đọc Sách`, 600, 720);
+      ctx.fillText(`Ngày chứng nhận: ${achievedDate}  ·  AI Reading Passport - Hộ chiếu sách thông minh`, 600, 720);
 
       const link = document.createElement('a');
       link.download = `huy-hieu-chang-${badge.stage}-${citizen.citizenId}.png`;
@@ -357,7 +357,7 @@ export function AchievementsView({
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-display font-extrabold text-[#FFE57F] tracking-wide">
               <Crown className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Tủ Huy Hiệu 4 Chặng · Hộ Chiếu Đọc Sách</span>
+              <span>Tủ Huy Hiệu 4 Chặng · AI Reading Passport - Hộ chiếu sách thông minh</span>
             </div>
 
             <h2 className="font-display text-2xl sm:text-3xl lg:text-[34px] font-extrabold text-white leading-tight [text-wrap:balance] drop-shadow-[0_2px_8px_rgba(3,18,48,0.55)]">
@@ -826,7 +826,7 @@ export function AchievementsView({
 
                 <div className="space-y-1 pt-1">
                   <p className="font-mono text-[11px] font-bold tracking-[0.16em] text-[#B45309]">
-                    HỘ CHIẾU ĐỌC SÁCH · {inspectBadge.stageLabel.toUpperCase()}
+                    AI READING PASSPORT · {inspectBadge.stageLabel.toUpperCase()}
                   </p>
                   <h3 className="font-display text-2xl sm:text-[26px] font-extrabold text-[#0B2D73] leading-tight">
                     {unlocked ? 'Giấy Chứng Nhận Hoàn Thành' : `Xem Trước ${inspectBadge.badgeTitle}`}

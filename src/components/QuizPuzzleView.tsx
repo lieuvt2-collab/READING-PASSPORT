@@ -710,7 +710,7 @@ export function QuizPuzzleView({
                 <div className="rounded-2xl bg-emerald-500/18 border border-emerald-300/40 px-4 py-3 text-xs sm:text-sm text-emerald-100 flex items-center gap-2.5 font-semibold">
                   <CheckCircle2 className="w-5 h-5 text-[#6EE7B7] shrink-0" aria-hidden="true" />
                   <span>
-                    Cuốn sách &ldquo;{draft.title}&rdquo; đã được tự động đóng dấu vào Hộ chiếu đọc sách và cộng điểm bảng xếp hạng!
+                    Cuốn sách &ldquo;{draft.title}&rdquo; đã được tự động đóng dấu vào AI Reading Passport - Hộ chiếu sách thông minh và cộng điểm bảng xếp hạng!
                   </span>
                 </div>
 
@@ -718,13 +718,13 @@ export function QuizPuzzleView({
                   type="button"
                   onClick={() =>
                     onCancelToDashboard(
-                      `Đã đóng dấu xác nhận cuốn "${draft.title}" vào Hộ chiếu đọc sách!`
+                      `Đã đóng dấu xác nhận cuốn "${draft.title}" vào AI Reading Passport - Hộ chiếu sách thông minh!`
                     )
                   }
                   className="w-full min-h-[50px] px-6 py-3 rounded-2xl bg-gradient-to-r from-[#FFE57F] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] font-display text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(250,204,21,0.35)] transition-all cursor-pointer"
                 >
                   <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-                  <span>Quay về Hộ chiếu đọc sách</span>
+                  <span>Quay về AI Reading Passport</span>
                 </button>
               </div>
             ) : isChallengeFailed ? (

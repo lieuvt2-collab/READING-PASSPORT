@@ -384,7 +384,7 @@ const TRIVIA_BANK: TriviaQuestion[] = [
     correctIndex: 0,
   },
   {
-    prompt: 'Trong “Hộ Chiếu Đọc Sách”, mỗi Chặng đọc sách gồm bao nhiêu ải Mini Game tăng dần độ khó?',
+    prompt: 'Trong “AI Reading Passport - Hộ chiếu sách thông minh”, mỗi Chặng đọc sách gồm bao nhiêu ải Mini Game tăng dần độ khó?',
     options: ['3 ải', '5 ải', '8 ải', '10 ải'],
     correctIndex: 1,
   },

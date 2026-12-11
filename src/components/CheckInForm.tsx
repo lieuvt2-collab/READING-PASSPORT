@@ -85,24 +85,24 @@ function CurvedPassportHeaderCrest() {
           y="25"
           textAnchor="middle"
           fill="#FFFFFF"
-          fontSize="14.5"
+          fontSize="13.2"
           fontWeight="800"
           fontFamily="'Baloo 2', 'Plus Jakarta Sans', sans-serif"
-          letterSpacing="0.4"
+          letterSpacing="0.3"
         >
-          HỘ CHIẾU ĐỌC SÁCH
+          AI READING PASSPORT
         </text>
         <text
           x="125"
           y="46.5"
           textAnchor="middle"
           fill="#0B2256"
-          fontSize="10.2"
+          fontSize="8.3"
           fontWeight="800"
           fontFamily="'Plus Jakarta Sans', sans-serif"
-          letterSpacing="0.8"
+          letterSpacing="0.3"
         >
-          READING PASSPORT
+          HỘ CHIẾU SÁCH THÔNG MINH
         </text>
       </svg>
     </div>
@@ -437,11 +437,11 @@ export function CheckInForm({
         ctx.fill();
         ctx.textAlign = 'center';
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = '800 26px "Baloo 2", sans-serif';
-        ctx.fillText('HỘ CHIẾU ĐỌC SÁCH', cx, y + 54);
+        ctx.font = '800 24px "Baloo 2", sans-serif';
+        ctx.fillText('AI READING PASSPORT', cx, y + 54);
         ctx.fillStyle = '#0B2256';
-        ctx.font = '800 17px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText('READING PASSPORT', cx, y + 83);
+        ctx.font = '800 14.5px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('HỘ CHIẾU SÁCH THÔNG MINH', cx, y + 82);
         ctx.textAlign = 'left';
       };
 
@@ -660,8 +660,8 @@ export function CheckInForm({
       ctx.fillStyle = '#0E3382';
       ctx.font = '800 18px "Plus Jakarta Sans", sans-serif';
       ctx.fillText('CHECK-IN', sCx, sCy - 36);
-      ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('READING PASSPORT', sCx, sCy + 52);
+      ctx.font = '800 12.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('AI READING PASSPORT', sCx, sCy + 52);
       ctx.textAlign = 'left';
 
       // ==================== RIGHT PAGE: REFLECTION ====================
@@ -1179,9 +1179,9 @@ export function CheckInForm({
                   </span>
                 </div>
 
-                {/* Circular Royal-Navy CHECK-IN READING PASSPORT Stamp */}
+                {/* Circular Royal-Navy CHECK-IN AI READING PASSPORT Stamp */}
                 <div
-                  aria-label="Vòng tròn đóng dấu Check-in Reading Passport"
+                  aria-label="Vòng tròn đóng dấu Check-in AI Reading Passport"
                   className="shrink-0 w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] rounded-full border-[2.5px] border-[#0E3382] bg-white/95 p-1 flex items-center justify-center shadow-xs"
                 >
                   <div className="w-full h-full rounded-full border border-[#1D4ED8] flex flex-col items-center justify-center text-center px-1">
@@ -1198,8 +1198,8 @@ export function CheckInForm({
                       />
                       <line x1="18" y1="6" x2="18" y2="19" stroke="#0E3382" strokeWidth="1.8" />
                     </svg>
-                    <span className="font-display text-[7px] font-extrabold text-[#0E3382] tracking-tight leading-none">
-                      READING PASSPORT
+                    <span className="font-display text-[6.5px] font-extrabold text-[#0E3382] tracking-tight leading-none">
+                      AI READING PASSPORT
                     </span>
                   </div>
                 </div>
@@ -1329,10 +1329,10 @@ export function CheckInForm({
             >
               <circle cx="90" cy="90" r="78" fill="none" stroke="#1D4ED8" strokeWidth="3.5" />
               <circle cx="90" cy="90" r="68" fill="none" stroke="#1D4ED8" strokeWidth="1.6" strokeDasharray="6 4" />
-              <text x="90" y="50" textAnchor="middle" fill="#1D4ED8" fontSize="14" fontWeight="800" letterSpacing="2">
-                READING
+              <text x="90" y="50" textAnchor="middle" fill="#1D4ED8" fontSize="13.5" fontWeight="800" letterSpacing="1.6">
+                AI READING
               </text>
-              <text x="90" y="68" textAnchor="middle" fill="#1D4ED8" fontSize="14" fontWeight="800" letterSpacing="2">
+              <text x="90" y="68" textAnchor="middle" fill="#1D4ED8" fontSize="13.5" fontWeight="800" letterSpacing="1.6">
                 PASSPORT
               </text>
               <path

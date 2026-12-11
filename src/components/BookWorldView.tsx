@@ -731,7 +731,7 @@ export function BookWorldView({
                   Top 10 Sách hay cộng đồng đề cử
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Tổng hợp tự động từ {communityBookCount} lượt hoàn thành xác nhận đọc hiểu trên Hộ Chiếu Đọc Sách.
+                  Tổng hợp tự động từ {communityBookCount} lượt hoàn thành xác nhận đọc hiểu trên AI Reading Passport - Hộ chiếu sách thông minh.
                 </p>
               </div>
 

@@ -1246,11 +1246,11 @@ Yêu cầu bắt buộc:
 - Giải mã từ khóa bí mật: ${keywordSolved ? 'Thành công' : 'Chưa giải mã'}
 - Trích dẫn tâm đắc: "${favoriteQuote || 'Chưa ghi'}"
 - Cảm nhận của học sinh: "${studentReflection || 'Chưa ghi'}"
-- Trạng thái: ${passed ? 'ĐẠT - Đủ điều kiện đóng dấu Hộ chiếu đọc sách' : 'CHƯA ĐẠT - Khuyến khích đọc kỹ lại sách'}
+- Trạng thái: ${passed ? 'ĐẠT - Đủ điều kiện đóng dấu AI Reading Passport - Hộ chiếu sách thông minh' : 'CHƯA ĐẠT - Khuyến khích đọc kỹ lại sách'}
 
 Hãy viết nhận xét ngắn gọn, ấm áp, khích lệ đúng tinh thần giáo dục học đường Việt Nam (2–3 câu cho phần nhận xét chính và 1 gợi ý đọc tiếp ngắn gọn).`,
         systemInstruction:
-          'Bạn là cố vấn đọc sách AI của chương trình Hộ Chiếu Đọc Sách học đường. Giọng văn tích cực, gần gũi, trân trọng cảm nhận của học sinh. Trả về đúng JSON schema.',
+          'Bạn là cố vấn đọc sách AI của chương trình AI Reading Passport - Hộ chiếu sách thông minh. Giọng văn tích cực, gần gũi, trân trọng cảm nhận của học sinh. Trả về đúng JSON schema.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1323,7 +1323,7 @@ Hãy viết nhận xét ngắn gọn, ấm áp, khích lệ đúng tinh thần g
       const ai = createGeminiClient();
       const response = await generateContentFastWithRetry(ai, {
         contents,
-        systemInstruction: `Bạn là "Robot AI Thông Minh" — người bạn đồng hành đọc sách thân thiện trong website Hộ Chiếu Đọc Sách (Reading Passport).
+        systemInstruction: `Bạn là "Robot AI Thông Minh" — người bạn đồng hành đọc sách thân thiện trong website AI Reading Passport - Hộ chiếu sách thông minh.
 Thông tin bạn đọc đang trò chuyện:
 - Học sinh: ${studentName}${className ? ` (Lớp ${className})` : ''}
 - Sở thích đọc: ${favoriteGenre || 'Khám phá nhiều thể loại'}
@@ -1340,7 +1340,7 @@ Website có 6 Tủ sách chính trong Book World:
 Nguyên tắc trả lời:
 - Trả lời bằng tiếng Việt trong sáng, ấm áp, gần gũi với học sinh, xưng "mình" hoặc "Robot AI" và gọi học sinh là "bạn" hoặc bằng tên riêng.
 - Độ dài vừa phải (3–6 câu hoặc danh sách ngắn gọn 3–4 gạch đầu dòng dễ đọc), không lan man.
-- Gợi ý sách phù hợp lứa tuổi, giúp tóm tắt nội dung hấp dẫn (không tiết lộ hết cái kết), hỗ trợ giải thích ý nghĩa sách, gợi ý cách viết cảm nhận hoặc tìm trích dẫn hay để Check-in Hộ Chiếu Đọc Sách.`,
+- Gợi ý sách phù hợp lứa tuổi, giúp tóm tắt nội dung hấp dẫn (không tiết lộ hết cái kết), hỗ trợ giải thích ý nghĩa sách, gợi ý cách viết cảm nhận hoặc tìm trích dẫn hay để Check-in AI Reading Passport - Hộ chiếu sách thông minh.`,
       });
 
       const reply = (response.text ?? '').trim();

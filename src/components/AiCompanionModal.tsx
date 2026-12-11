@@ -38,7 +38,7 @@ export function AiCompanionModal({
     {
       id: 'welcome',
       role: 'model',
-      text: `Chào ${citizen.fullName}! Mình là Robot AI Thông Minh của Hộ Chiếu Đọc Sách. Bạn muốn mình gợi ý sách hay trong 6 Tủ sách Book World, tóm tắt tác phẩm hay hỗ trợ viết cảm nhận Check-in không?`,
+      text: `Chào ${citizen.fullName}! Mình là Robot AI Thông Minh của AI Reading Passport - Hộ chiếu sách thông minh. Bạn muốn mình gợi ý sách hay trong 6 Tủ sách Book World, tóm tắt tác phẩm hay hỗ trợ viết cảm nhận Check-in không?`,
     },
   ]);
   const [input, setInput] = useState('');

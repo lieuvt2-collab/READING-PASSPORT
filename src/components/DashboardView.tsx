@@ -154,13 +154,13 @@ function SidebarBrandLogo() {
           <line x1="72" y1="32" x2="72" y2="49" stroke="#D97706" strokeWidth="2" />
         </svg>
       </div>
-      <p className="font-display font-extrabold text-[21px] leading-[1.08] tracking-wide mt-0.5 bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(3,18,48,0.65)]">
-        HỘ CHIẾU
+      <p className="font-display font-extrabold text-[17.5px] leading-[1.12] tracking-wide mt-0.5 bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(3,18,48,0.65)]">
+        AI READING
         <br />
-        ĐỌC SÁCH
+        PASSPORT
       </p>
-      <p className="text-[9.5px] font-display font-extrabold tracking-[0.16em] text-sky-100/90 mt-1">
-        THE READING PASSPORT
+      <p className="text-[9px] font-display font-extrabold tracking-[0.06em] text-sky-100/95 mt-1 leading-tight">
+        HỘ CHIẾU SÁCH THÔNG MINH
       </p>
     </div>
   );
@@ -383,7 +383,7 @@ export function DashboardView({
           </button>
         </div>
 
-        <nav aria-label="Điều hướng Hộ Chiếu Đọc Sách" className="px-2.5 space-y-1.5">
+        <nav aria-label="Điều hướng AI Reading Passport - Hộ chiếu sách thông minh" className="px-2.5 space-y-1.5">
           {navItems
             .filter((item) => !item.disabled)
             .map((item) => {
@@ -522,7 +522,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Mở menu Hộ Chiếu Đọc Sách"
+              aria-label="Mở menu AI Reading Passport - Hộ chiếu sách thông minh"
               className="md:hidden px-3 py-1 min-h-[32px] rounded-full bg-white/96 border border-white shadow-sm text-[#0D3478] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Menu className="w-4 h-4" aria-hidden="true" />
@@ -775,8 +775,8 @@ export function DashboardView({
                 src={heroBannerImg}
                 alt={
                   studentGender === 'female'
-                    ? 'Hộ Chiếu Đọc Sách — Giao diện bạn đọc Nữ'
-                    : 'Hộ Chiếu Đọc Sách — Giao diện bạn đọc Nam'
+                    ? 'AI Reading Passport - Hộ chiếu sách thông minh — Giao diện bạn đọc Nữ'
+                    : 'AI Reading Passport - Hộ chiếu sách thông minh — Giao diện bạn đọc Nam'
                 }
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none transition-opacity duration-300"
@@ -796,15 +796,15 @@ export function DashboardView({
                 <div className="flex items-center justify-center gap-2 sm:gap-3">
                   <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
                   <h1 className="font-display text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.7)]">
-                    HỘ CHIẾU ĐỌC SÁCH
+                    AI READING PASSPORT
                   </h1>
                   <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
                 </div>
 
                 {/* Golden Ribbon Banner */}
                 <div className="mt-1.5 px-6 sm:px-8 py-0.5 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
-                  <span className="font-display text-xs sm:text-sm font-extrabold tracking-[0.14em] text-[#451A03]">
-                    THE READING PASSPORT
+                  <span className="font-display text-xs sm:text-sm font-extrabold tracking-[0.08em] text-[#451A03]">
+                    HỘ CHIẾU SÁCH THÔNG MINH
                   </span>
                 </div>
 
