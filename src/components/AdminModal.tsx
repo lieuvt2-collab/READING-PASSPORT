@@ -191,6 +191,7 @@ export function AdminModal({
 
   // Forgot & Reset Password mode on login screen
   const [authViewMode, setAuthViewMode] = useState<'login' | 'forgot'>('login');
+  const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState(false);
   const [resetEmailInput, setResetEmailInput] = useState('');
   const [resetCodeInput, setResetCodeInput] = useState('');
   const [resetNewPwInput, setResetNewPwInput] = useState('');
@@ -198,9 +199,13 @@ export function AdminModal({
   const [resetShowPw, setResetShowPw] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [resetSuccessInfo, setResetSuccessInfo] = useState<{
     email: string;
     newRecoveryCode: string;
+    emailedConfirmation?: boolean;
   } | null>(null);
 
   // One-time backup recovery code banner (in React memory only)
@@ -286,6 +291,7 @@ export function AdminModal({
           const st = await statusRes.json();
           setIsFirstAdminSetup(Boolean(st.isFirstSetup));
           setConfiguredViaEnv(Boolean(st.configuredViaEnv));
+          setEmailDeliveryConfigured(Boolean(st.emailDeliveryConfigured));
         }
       } catch {
         // Keep current state on transient error
@@ -299,6 +305,14 @@ export function AdminModal({
       cancelled = true;
     };
   }, [open, adminToken]);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((sec) => (sec <= 1 ? 0 : sec - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
 
   const citizens = useMemo(() => {
     void refreshTick;
@@ -386,6 +400,44 @@ export function AdminModal({
     }
   };
 
+  const handleRequestEmailOtp = async () => {
+    const cleanEmail = resetEmailInput.trim();
+    setResetError(null);
+    setOtpNotice(null);
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setResetError('Vui lòng nhập Email quản trị viên hợp lệ trước khi gửi mã.');
+      return;
+    }
+    setOtpSending(true);
+    try {
+      const res = await fetch('/api/admin/auth/request-email-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.emailDeliveryConfigured === false) {
+        setEmailDeliveryConfigured(false);
+      }
+      if (!res.ok) {
+        if (typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0) {
+          setOtpCooldown(data.retryAfterSeconds);
+        }
+        throw new Error(data.error || 'Không thể gửi mã xác nhận qua email.');
+      }
+      setOtpNotice(
+        typeof data.message === 'string'
+          ? data.message
+          : 'Mã xác nhận 6 số đã được gửi về email quản trị (có hiệu lực 10 phút).'
+      );
+      setOtpCooldown(typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60);
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Không thể gửi mã xác nhận qua email.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
   const handleResetPasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setResetError(null);
@@ -408,8 +460,10 @@ export function AdminModal({
       setResetSuccessInfo({
         email: String(data.email || resetEmailInput.trim().toLowerCase()),
         newRecoveryCode: String(data.newRecoveryCode || ''),
+        emailedConfirmation: Boolean(data.emailedConfirmation),
       });
       setCopiedRecoveryCode(false);
+      setOtpNotice(null);
       setResetCodeInput('');
       setResetNewPwInput('');
       setResetConfirmPwInput('');
@@ -1062,7 +1116,7 @@ export function AdminModal({
                     Quên &amp; Cài lại Mật khẩu
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    Nhập Email quản trị cùng Mã khôi phục để cài lại mật khẩu mới trên máy chủ.
+                    Nhận mã xác nhận 6 số qua Email quản trị (hoặc dùng Mã khôi phục dự phòng) để cài lại mật khẩu mới.
                   </p>
                 </div>
 
@@ -1078,6 +1132,9 @@ export function AdminModal({
                       </p>
                       <p className="text-xs text-emerald-800 leading-relaxed">
                         Tài khoản <strong>{resetSuccessInfo.email}</strong> đã được cập nhật mật khẩu mới và tự động đăng xuất khỏi các phiên cũ.
+                        {resetSuccessInfo.emailedConfirmation && (
+                          <> Email xác nhận kèm mã dự phòng mới cũng đã được gửi về hộp thư của bạn.</>
+                        )}
                       </p>
                     </div>
 
@@ -1119,14 +1176,26 @@ export function AdminModal({
                   </div>
                 ) : (
                   <form onSubmit={handleResetPasswordSubmit} className="space-y-3.5">
-                    <div className="rounded-xl border border-blue-200 bg-blue-50/75 px-3.5 py-2.5 text-[11.5px] text-[#0B2D73] leading-relaxed space-y-1">
-                      <p>
-                        <strong>Cách lấy Mã khôi phục:</strong> dùng mã dự phòng cá nhân (dạng <code className="font-mono font-bold">RP-XXXX-XXXX-XXXX</code>) đã lưu khi tạo tài khoản, hoặc mã <code className="font-mono font-bold">ADMIN_RECOVERY_CODE</code> cài trong <strong>Settings → Secrets</strong>.
-                      </p>
-                      <p className="text-slate-600">
-                        Với tài khoản được phân quyền phụ, Admin gốc cũng có thể bấm <strong>Đặt lại MK</strong> trực tiếp trong mục Phân quyền.
-                      </p>
-                    </div>
+                    {!emailDeliveryConfigured && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/85 px-3.5 py-2.5 text-[11.5px] text-amber-950 leading-relaxed space-y-1">
+                        <p>
+                          <strong>Để gửi mã trực tiếp về Gmail:</strong> thêm <code className="font-mono font-bold">SMTP_USER</code> (email Gmail) và <code className="font-mono font-bold">SMTP_PASS</code> (Mật khẩu ứng dụng 16 ký tự) — hoặc <code className="font-mono font-bold">RESEND_API_KEY</code> — tại <strong>Settings → Secrets</strong>.
+                        </p>
+                        <p className="text-amber-900/85">
+                          Nếu chưa cài đặt gửi mail, bạn vẫn có thể cài lại ngay bằng Mã khôi phục dự phòng (<code className="font-mono font-bold">RP-...</code>).
+                        </p>
+                      </div>
+                    )}
+
+                    {otpNotice && (
+                      <div
+                        role="status"
+                        className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2"
+                      >
+                        <Check className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                        <span>{otpNotice}</span>
+                      </div>
+                    )}
 
                     {resetError && (
                       <div
@@ -1138,7 +1207,7 @@ export function AdminModal({
                       </div>
                     )}
 
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <label htmlFor="admin-reset-email" className="block text-xs font-bold text-[#0B2D73]">
                         Email quản trị viên
                       </label>
@@ -1155,11 +1224,26 @@ export function AdminModal({
                           className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-[#2563EB]"
                         />
                       </div>
+                      <button
+                        type="button"
+                        disabled={otpSending || otpCooldown > 0}
+                        onClick={() => void handleRequestEmailOtp()}
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#1D4ED8]/35 bg-[#EFF6FF] hover:bg-[#DBEAFE] disabled:opacity-60 text-[#0B2D73] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                        <span>
+                          {otpSending
+                            ? 'Đang gửi mã xác nhận về Email...'
+                            : otpCooldown > 0
+                              ? `Gửi lại mã sau ${otpCooldown}s`
+                              : 'Gửi mã xác nhận 6 số về Email'}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="space-y-1">
                       <label htmlFor="admin-reset-code" className="block text-xs font-bold text-[#0B2D73]">
-                        Mã khôi phục (Recovery Code)
+                        Mã xác nhận 6 số từ Email (hoặc Mã khôi phục)
                       </label>
                       <div className="relative">
                         <ShieldCheck className="w-4 h-4 text-[#1D4ED8]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -1170,7 +1254,7 @@ export function AdminModal({
                           autoComplete="one-time-code"
                           value={resetCodeInput}
                           onChange={(e) => setResetCodeInput(e.target.value)}
-                          placeholder="RP-XXXX-XXXX-XXXX hoặc mã khôi phục"
+                          placeholder="Nhập 6 số từ Email hoặc RP-XXXX-XXXX-XXXX"
                           className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#D4E6FA] bg-[#F8FBFF] focus:bg-white font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#2563EB]"
                         />
                       </div>

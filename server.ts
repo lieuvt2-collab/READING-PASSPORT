@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import nodemailer from 'nodemailer';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -45,9 +46,211 @@ interface VerifiedAdminSession {
 
 const revokedTokenJtis = new Set<string>();
 const resetAttemptsByKey = new Map<string, { count: number; resetAt: number }>();
+const otpSendAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+const emailResetOtps = new Map<
+  string,
+  { salt: string; hash: string; expiresAt: number; attempts: number; sentAt: number }
+>();
 const RESET_RATE_LIMIT_MAX = 5;
 const RESET_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getEmailTransportConfig():
+  | { provider: 'resend'; apiKey: string; from: string }
+  | {
+      provider: 'smtp';
+      host: string;
+      port: number;
+      secure: boolean;
+      user: string;
+      pass: string;
+      from: string;
+    }
+  | null {
+  const resendKey = String(process.env.RESEND_API_KEY ?? '').trim();
+  if (resendKey) {
+    const from =
+      String(process.env.EMAIL_FROM ?? process.env.SMTP_FROM ?? '').trim() ||
+      'AI Reading Passport <onboarding@resend.dev>';
+    return { provider: 'resend', apiKey: resendKey, from };
+  }
+
+  const smtpUser = String(process.env.SMTP_USER ?? '').trim();
+  const smtpPass = String(process.env.SMTP_PASS ?? '').trim();
+  if (smtpUser && smtpPass) {
+    const host = String(process.env.SMTP_HOST ?? '').trim() || 'smtp.gmail.com';
+    const rawPort = Number(process.env.SMTP_PORT);
+    const port = Number.isFinite(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 465;
+    const secure = port === 465;
+    const from =
+      String(process.env.SMTP_FROM ?? process.env.EMAIL_FROM ?? '').trim() ||
+      `AI Reading Passport <${smtpUser}>`;
+    return { provider: 'smtp', host, port, secure, user: smtpUser, pass: smtpPass, from };
+  }
+
+  return null;
+}
+
+function isEmailDeliveryConfigured(): boolean {
+  return getEmailTransportConfig() !== null;
+}
+
+async function sendAdminEmail(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const cfg = getEmailTransportConfig();
+  if (!cfg) {
+    return { ok: false, error: 'EMAIL_NOT_CONFIGURED' };
+  }
+
+  try {
+    if (cfg.provider === 'resend') {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: cfg.from,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        }),
+      });
+      if (!resp.ok) {
+        return { ok: false, error: 'EMAIL_SEND_FAILED' };
+      }
+      return { ok: true };
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: {
+        user: cfg.user,
+        pass: cfg.pass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+
+    await transporter.sendMail({
+      from: cfg.from,
+      to: params.to,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'EMAIL_SEND_FAILED' };
+  }
+}
+
+function buildAdminOtpEmailContent(otpCode: string, recipientEmail: string): {
+  subject: string;
+  text: string;
+  html: string;
+} {
+  const safeCode = escapeHtml(otpCode);
+  const safeEmail = escapeHtml(recipientEmail);
+  return {
+    subject: '[AI Reading Passport] Mã xác nhận cài lại mật khẩu Quản trị viên',
+    text: [
+      'Xin chào Quản trị viên AI Reading Passport - Hộ chiếu sách thông minh,',
+      '',
+      `Mã xác nhận cài lại mật khẩu của tài khoản ${recipientEmail} là: ${otpCode}`,
+      '',
+      'Mã này có hiệu lực trong 10 phút và chỉ dùng được 1 lần.',
+      'Nếu bạn không yêu cầu cài lại mật khẩu, vui lòng bỏ qua email này.',
+    ].join('\n'),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #dbeafe;border-radius:16px;background:#ffffff;color:#0f172a;">
+        <p style="font-size:12px;font-weight:700;letter-spacing:0.06em;color:#1d4ed8;margin:0 0 6px;">AI READING PASSPORT · HỘ CHIẾU SÁCH THÔNG MINH</p>
+        <h2 style="font-size:20px;color:#0b2d73;margin:0 0 12px;">Mã xác nhận cài lại mật khẩu Quản trị viên</h2>
+        <p style="font-size:14px;line-height:1.6;margin:0 0 16px;">Bạn vừa yêu cầu cài lại mật khẩu quản trị cho tài khoản <strong>${safeEmail}</strong>. Hãy nhập mã 6 chữ số bên dưới vào trang quản trị:</p>
+        <div style="text-align:center;padding:16px;border-radius:12px;background:#eff6ff;border:2px dashed #60a5fa;margin:0 0 16px;">
+          <span style="font-family:monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#0b2d73;">${safeCode}</span>
+        </div>
+        <p style="font-size:13px;color:#475569;line-height:1.5;margin:0 0 8px;">Mã có hiệu lực trong <strong>10 phút</strong> và chỉ sử dụng 1 lần.</p>
+        <p style="font-size:12px;color:#64748b;line-height:1.5;margin:0;">Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email này — mật khẩu hiện tại của bạn vẫn an toàn.</p>
+      </div>
+    `,
+  };
+}
+
+function buildRecoveryCodeEmailContent(
+  recoveryCode: string,
+  recipientEmail: string,
+  reasonLabel: string
+): { subject: string; text: string; html: string } {
+  const safeCode = escapeHtml(recoveryCode);
+  const safeEmail = escapeHtml(recipientEmail);
+  const safeReason = escapeHtml(reasonLabel);
+  return {
+    subject: `[AI Reading Passport] ${reasonLabel}`,
+    text: [
+      'Xin chào Quản trị viên AI Reading Passport - Hộ chiếu sách thông minh,',
+      '',
+      `Tài khoản quản trị ${recipientEmail} vừa hoàn tất: ${reasonLabel}.`,
+      `Mã khôi phục dự phòng (Recovery Code) mới của bạn là: ${recoveryCode}`,
+      '',
+      'Hãy lưu giữ mã này cẩn thận để phòng trường hợp quên mật khẩu.',
+    ].join('\n'),
+    html: `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #dbeafe;border-radius:16px;background:#ffffff;color:#0f172a;">
+        <p style="font-size:12px;font-weight:700;letter-spacing:0.06em;color:#1d4ed8;margin:0 0 6px;">AI READING PASSPORT · HỘ CHIẾU SÁCH THÔNG MINH</p>
+        <h2 style="font-size:19px;color:#0b2d73;margin:0 0 12px;">${safeReason}</h2>
+        <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">Tài khoản quản trị <strong>${safeEmail}</strong> đã được bảo vệ thành công. Dưới đây là <strong>Mã khôi phục dự phòng</strong> để bạn dùng khi quên mật khẩu:</p>
+        <div style="text-align:center;padding:14px;border-radius:12px;background:#fefce8;border:2px solid #facc15;margin:0 0 16px;">
+          <span style="font-family:monospace;font-size:20px;font-weight:800;letter-spacing:2px;color:#0b2d73;">${safeCode}</span>
+        </div>
+        <p style="font-size:12px;color:#64748b;line-height:1.5;margin:0;">Vì lý do bảo mật, hệ thống không bao giờ lưu hay gửi mật khẩu dạng văn bản rõ qua email.</p>
+      </div>
+    `,
+  };
+}
+
+function isOtpIpRateLimited(ipKey: string): boolean {
+  const now = Date.now();
+  const entry = otpSendAttemptsByIp.get(ipKey);
+  if (!entry) return false;
+  if (now > entry.resetAt) {
+    otpSendAttemptsByIp.delete(ipKey);
+    return false;
+  }
+  return entry.count >= RESET_RATE_LIMIT_MAX;
+}
+
+function recordOtpIpRequest(ipKey: string): void {
+  const now = Date.now();
+  const entry = otpSendAttemptsByIp.get(ipKey);
+  if (!entry || now > entry.resetAt) {
+    otpSendAttemptsByIp.set(ipKey, { count: 1, resetAt: now + RESET_RATE_LIMIT_WINDOW_MS });
+  } else {
+    entry.count += 1;
+    otpSendAttemptsByIp.set(ipKey, entry);
+  }
+}
 
 function normalizeEmail(raw: unknown): string {
   return String(raw ?? '').trim().toLowerCase().slice(0, 160);
@@ -837,6 +1040,7 @@ function buildBackupPuzzle(title: string, author: string): Omit<CachedQuizPayloa
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -851,6 +1055,88 @@ async function startServer() {
       isFirstSetup,
       configuredViaEnv: lists.configuredViaEnv,
       hasEnvRecoveryCode: Boolean(getEnvRecoveryCode()),
+      emailDeliveryConfigured: isEmailDeliveryConfigured(),
+    });
+  });
+
+  app.post('/api/admin/auth/request-email-otp', async (req: Request, res: Response) => {
+    const email = normalizeEmail(req.body?.email);
+    if (!EMAIL_REGEX.test(email)) {
+      res.status(400).json({ error: 'Vui lòng nhập địa chỉ email quản trị hợp lệ.' });
+      return;
+    }
+
+    if (!isEmailDeliveryConfigured()) {
+      res.status(503).json({
+        error:
+          'Chưa cấu hình máy chủ gửi email. Vui lòng thêm SMTP_USER + SMTP_PASS (Mật khẩu ứng dụng Gmail) hoặc RESEND_API_KEY trong Settings → Secrets, hoặc dùng Mã khôi phục dự phòng.',
+        emailDeliveryConfigured: false,
+      });
+      return;
+    }
+
+    const ipKey = String(req.ip || 'unknown');
+    if (isOtpIpRateLimited(ipKey)) {
+      res.status(429).json({
+        error: 'Bạn đã yêu cầu gửi mã quá nhiều lần. Vui lòng đợi 15 phút rồi thử lại.',
+      });
+      return;
+    }
+
+    const existingOtp = emailResetOtps.get(email);
+    if (existingOtp && Date.now() - existingOtp.sentAt < OTP_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_COOLDOWN_MS - (Date.now() - existingOtp.sentAt)) / 1000);
+      res.status(429).json({
+        error: `Vui lòng đợi ${waitSec} giây trước khi yêu cầu gửi lại mã mới.`,
+        retryAfterSeconds: waitSec,
+      });
+      return;
+    }
+
+    recordOtpIpRequest(ipKey);
+
+    const envAdmin = getEnvAdminCredentials();
+    const lists = getEffectiveAdminLists();
+    const isEnvLockedAdmin = Boolean(envAdmin && timingSafeEqualStrings(email, envAdmin.email));
+    const isAuthorizedEmail =
+      !isEnvLockedAdmin && (lists.adminEmails.includes(email) || lists.viewerEmails.includes(email));
+
+    // Only actually send mail for authorized accounts; return generic 200 otherwise to prevent email enumeration
+    if (isAuthorizedEmail) {
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashPasswordScrypt(otpCode, salt);
+
+      const content = buildAdminOtpEmailContent(otpCode, email);
+      const sendResult = await sendAdminEmail({
+        to: email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+
+      if (!sendResult.ok) {
+        res.status(502).json({
+          error:
+            'Không thể gửi email từ máy chủ. Vui lòng kiểm tra lại cấu hình SMTP_USER / SMTP_PASS (hoặc RESEND_API_KEY) trong Settings → Secrets.',
+        });
+        return;
+      }
+
+      emailResetOtps.set(email, {
+        salt,
+        hash,
+        expiresAt: Date.now() + OTP_TTL_MS,
+        attempts: 0,
+        sentAt: Date.now(),
+      });
+    }
+
+    res.json({
+      ok: true,
+      cooldownSeconds: Math.round(OTP_COOLDOWN_MS / 1000),
+      message:
+        'Nếu địa chỉ email thuộc danh sách quản trị, mã xác nhận 6 số đã được gửi về hộp thư của bạn (có hiệu lực 10 phút). Hãy kiểm tra cả mục Thư rác (Spam).',
     });
   });
 
@@ -915,6 +1201,14 @@ async function startServer() {
 
       const updated = getEffectiveAdminLists();
       const token = issueAdminToken(email, 'admin');
+      if (isEmailDeliveryConfigured()) {
+        const mail = buildRecoveryCodeEmailContent(
+          recoveryCode,
+          email,
+          'Thiết lập tài khoản Quản trị viên gốc'
+        );
+        void sendAdminEmail({ to: email, ...mail });
+      }
       res.json({
         token,
         email,
@@ -1085,7 +1379,7 @@ async function startServer() {
     res.json({ ok: true, recoveryCode });
   });
 
-  app.post('/api/admin/auth/reset-password', (req: Request, res: Response) => {
+  app.post('/api/admin/auth/reset-password', async (req: Request, res: Response) => {
     const email = normalizeEmail(req.body?.email);
     const rawRecoveryCode = String(req.body?.recoveryCode ?? '').trim();
     const newPassword = String(req.body?.newPassword ?? '');
@@ -1104,7 +1398,9 @@ async function startServer() {
       return;
     }
     if (!rawRecoveryCode || rawRecoveryCode.length < 6) {
-      res.status(400).json({ error: 'Vui lòng nhập Mã khôi phục hợp lệ (tối thiểu 6 ký tự).' });
+      res.status(400).json({
+        error: 'Vui lòng nhập Mã xác nhận 6 số từ email hoặc Mã khôi phục hợp lệ.',
+      });
       return;
     }
     if (newPassword.length < 6 || newPassword.length > 128) {
@@ -1128,29 +1424,55 @@ async function startServer() {
     const lists = getEffectiveAdminLists();
     const isAuthorizedEmail = lists.adminEmails.includes(email) || lists.viewerEmails.includes(email);
 
+    // Check 1: Single-use 6-digit Email OTP
+    let emailOtpMatch = false;
+    const pendingOtp = emailResetOtps.get(email);
+    if (isAuthorizedEmail && pendingOtp) {
+      if (Date.now() > pendingOtp.expiresAt) {
+        emailResetOtps.delete(email);
+      } else if (/^\d{6}$/.test(rawRecoveryCode)) {
+        if (verifyPasswordScrypt(rawRecoveryCode, pendingOtp.salt, pendingOtp.hash)) {
+          emailOtpMatch = true;
+        } else {
+          pendingOtp.attempts += 1;
+          if (pendingOtp.attempts >= OTP_MAX_ATTEMPTS) {
+            emailResetOtps.delete(email);
+          } else {
+            emailResetOtps.set(email, pendingOtp);
+          }
+        }
+      }
+    }
+
+    // Check 2: Personal backup recovery code (RP-XXXX-XXXX-XXXX)
     const normalizedInputCode = normalizeRecoveryCode(rawRecoveryCode);
     const personalRecord = adminAuthStore.recoveryCodeHashes[email];
     const personalMatch =
+      !emailOtpMatch &&
       isAuthorizedEmail &&
       Boolean(personalRecord) &&
       verifyPasswordScrypt(normalizedInputCode, personalRecord.salt, personalRecord.hash);
 
+    // Check 3: Master server-side ADMIN_RECOVERY_CODE env secret
     const envRecoveryCode = getEnvRecoveryCode();
     const envMatch =
+      !emailOtpMatch &&
+      !personalMatch &&
       isAuthorizedEmail &&
       Boolean(envRecoveryCode) &&
       (timingSafeEqualStrings(rawRecoveryCode, envRecoveryCode!) ||
         timingSafeEqualStrings(normalizedInputCode, normalizeRecoveryCode(envRecoveryCode!)));
 
-    if (!personalMatch && !envMatch) {
+    if (!emailOtpMatch && !personalMatch && !envMatch) {
       recordFailedResetAttempt(clientKey);
       res.status(401).json({
-        error: 'Email hoặc Mã khôi phục chưa chính xác. Vui lòng kiểm tra lại.',
+        error: 'Email, Mã xác nhận 6 số hoặc Mã khôi phục chưa chính xác (hoặc đã hết hạn).',
       });
       return;
     }
 
     clearResetRateLimit(clientKey);
+    emailResetOtps.delete(email);
 
     const nextSalt = crypto.randomBytes(16).toString('hex');
     const nextRecoveryCode = generateRecoveryCode();
@@ -1167,10 +1489,22 @@ async function startServer() {
     adminAuthStore.passwordUpdatedAt[email] = Date.now();
     saveAdminAuthStore();
 
+    let emailedConfirmation = false;
+    if (isEmailDeliveryConfigured()) {
+      const mail = buildRecoveryCodeEmailContent(
+        nextRecoveryCode,
+        email,
+        'Cài lại mật khẩu Quản trị viên thành công'
+      );
+      const sent = await sendAdminEmail({ to: email, ...mail });
+      emailedConfirmation = sent.ok;
+    }
+
     res.json({
       ok: true,
       email,
       newRecoveryCode: nextRecoveryCode,
+      emailedConfirmation,
     });
   });
 
@@ -1198,8 +1532,19 @@ async function startServer() {
 
     delete adminAuthStore.passwordHashes[targetEmail];
     delete adminAuthStore.recoveryCodeHashes[targetEmail];
+    emailResetOtps.delete(targetEmail);
     adminAuthStore.passwordUpdatedAt[targetEmail] = Date.now();
     saveAdminAuthStore();
+
+    if (isEmailDeliveryConfigured()) {
+      const safeTarget = escapeHtml(targetEmail);
+      void sendAdminEmail({
+        to: targetEmail,
+        subject: '[AI Reading Passport] Mật khẩu tài khoản của bạn đã được đặt lại',
+        text: `Quản trị viên đã đặt lại mật khẩu cho tài khoản ${targetEmail}. Ở lần đăng nhập tới vào trang quản trị AI Reading Passport, bạn sẽ được tạo mật khẩu mới.`,
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #dbeafe;border-radius:16px;background:#ffffff;color:#0f172a;"><p style="font-size:12px;font-weight:700;color:#1d4ed8;margin:0 0 8px;">AI READING PASSPORT</p><h2 style="font-size:18px;color:#0b2d73;margin:0 0 12px;">Mật khẩu tài khoản đã được đặt lại</h2><p style="font-size:14px;line-height:1.6;margin:0;">Quản trị viên vừa đặt lại mật khẩu cho <strong>${safeTarget}</strong>. Ở lần đăng nhập kế tiếp, bạn hãy nhập email này và tạo mật khẩu mới nhé.</p></div>`,
+      });
+    }
 
     res.json({ ok: true, targetEmail });
   });
