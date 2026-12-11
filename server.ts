@@ -16,7 +16,9 @@ const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const QUIZ_CACHE_FILE = path.resolve(__dirname, '.quiz-cache.json');
 const ADMIN_AUTH_STORE_FILE = path.resolve(__dirname, '.admin-auth-store.json');
-const ADMIN_SESSION_SECRET =
+const LIBRARY_BOOKS_STORE_FILE = path.resolve(__dirname, '.library-books-store.json');
+const LIBRARY_MEDIA_DIR = path.resolve(__dirname, '.library-media');
+let adminSessionSecret =
   process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 const AI_PUZZLE_TIMEOUT_MS = 7000;
@@ -35,6 +37,7 @@ interface AdminAuthStore {
   passwordHashes: Record<string, AdminPasswordRecord>;
   recoveryCodeHashes: Record<string, AdminPasswordRecord>;
   passwordUpdatedAt: Record<string, number>;
+  sessionSecret?: string;
 }
 
 interface VerifiedAdminSession {
@@ -310,8 +313,8 @@ function clearResetRateLimit(key: string): void {
 }
 
 function timingSafeEqualStrings(a: string, b: string): boolean {
-  const digestA = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(a).digest();
-  const digestB = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(b).digest();
+  const digestA = crypto.createHmac('sha256', adminSessionSecret).update(a).digest();
+  const digestB = crypto.createHmac('sha256', adminSessionSecret).update(b).digest();
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
@@ -359,9 +362,12 @@ function parsePasswordRecordMap(raw: unknown): Record<string, AdminPasswordRecor
   return out;
 }
 
+let adminAuthStoreMtimeMs = 0;
+
 function loadAdminAuthStore() {
   try {
     if (!fs.existsSync(ADMIN_AUTH_STORE_FILE)) return;
+    const stat = fs.statSync(ADMIN_AUTH_STORE_FILE);
     const raw = fs.readFileSync(ADMIN_AUTH_STORE_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AdminAuthStore>;
     const primary = parsed.primaryAdminEmail ? normalizeEmail(parsed.primaryAdminEmail) : null;
@@ -389,6 +395,15 @@ function loadAdminAuthStore() {
         }
       }
     }
+    const storedSecret =
+      typeof parsed.sessionSecret === 'string' && parsed.sessionSecret.length >= 32
+        ? parsed.sessionSecret
+        : undefined;
+    if (!process.env.ADMIN_SESSION_SECRET?.trim()) {
+      if (storedSecret) {
+        adminSessionSecret = storedSecret;
+      }
+    }
     adminAuthStore = {
       primaryAdminEmail: primary,
       adminEmails: admins,
@@ -396,24 +411,47 @@ function loadAdminAuthStore() {
       passwordHashes,
       recoveryCodeHashes,
       passwordUpdatedAt,
+      sessionSecret: storedSecret || adminSessionSecret,
     };
+    adminAuthStoreMtimeMs = stat.mtimeMs;
   } catch {
     // Keep clean in-memory store if unreadable
   }
 }
 
+function ensureFreshAdminAuthStore() {
+  try {
+    if (!fs.existsSync(ADMIN_AUTH_STORE_FILE)) return;
+    const stat = fs.statSync(ADMIN_AUTH_STORE_FILE);
+    if (stat.mtimeMs !== adminAuthStoreMtimeMs) {
+      loadAdminAuthStore();
+    }
+  } catch {
+    // Ignore transient stat error
+  }
+}
+
 function saveAdminAuthStore() {
   try {
+    if (!adminAuthStore.sessionSecret) {
+      adminAuthStore.sessionSecret = adminSessionSecret;
+    }
     fs.writeFileSync(ADMIN_AUTH_STORE_FILE, JSON.stringify(adminAuthStore, null, 2), {
       encoding: 'utf-8',
       mode: 0o600,
     });
+    const stat = fs.statSync(ADMIN_AUTH_STORE_FILE);
+    adminAuthStoreMtimeMs = stat.mtimeMs;
   } catch {
     // Non-fatal persistence error; in-memory state remains active
   }
 }
 
 loadAdminAuthStore();
+if (fs.existsSync(ADMIN_AUTH_STORE_FILE) && !adminAuthStore.sessionSecret) {
+  adminAuthStore.sessionSecret = adminSessionSecret;
+  saveAdminAuthStore();
+}
 
 function getEffectiveAdminLists(): {
   primaryAdminEmail: string | null;
@@ -439,7 +477,8 @@ function getEffectiveAdminLists(): {
 }
 
 function issueAdminToken(email: string, role: 'admin' | 'viewer'): string {
-  const now = Date.now();
+  const updatedAt = adminAuthStore.passwordUpdatedAt[email] ?? 0;
+  const now = Math.max(Date.now(), updatedAt);
   const payload = {
     email,
     role,
@@ -449,13 +488,14 @@ function issueAdminToken(email: string, role: 'admin' | 'viewer'): string {
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const sigB64 = crypto
-    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .createHmac('sha256', adminSessionSecret)
     .update(payloadB64)
     .digest('base64url');
   return `${payloadB64}.${sigB64}`;
 }
 
 function verifyAdminBearer(req: Request): VerifiedAdminSession | null {
+  ensureFreshAdminAuthStore();
   const header = String(req.headers.authorization ?? '');
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
@@ -463,7 +503,7 @@ function verifyAdminBearer(req: Request): VerifiedAdminSession | null {
   if (parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .createHmac('sha256', adminSessionSecret)
     .update(payloadB64)
     .digest('base64url');
   if (!timingSafeEqualStrings(sigB64, expectedSig)) return null;
@@ -576,6 +616,267 @@ function saveQuizCacheToDisk() {
 }
 
 loadQuizCacheFromDisk();
+
+// ==================== SERVER-SIDE BOOK WORLD LIBRARY PERSISTENCE ====================
+const VALID_SHELF_IDS = new Set([
+  'bac-ho',
+  'to-quoc',
+  'thieu-nhi',
+  'tuoi-teen',
+  'kinh-dien',
+  'read-share-inspire',
+]);
+
+interface ServerLibraryBook {
+  id: string;
+  isUploaded: true;
+  hasAttachedFile?: boolean;
+  fileBlobKey?: string;
+  fileUrl?: string;
+  shelfIds: string[];
+  title: string;
+  author: string;
+  publisher?: string;
+  genre: string;
+  year: string;
+  pages: number;
+  pagesLabel?: string;
+  ageGroup: string;
+  shortDesc: string;
+  fullSummary: string;
+  hasCustomSummary?: boolean;
+  highlights: string[];
+  cover: {
+    gradientFrom: string;
+    gradientTo: string;
+    spineColor: string;
+    accentColor: string;
+    textColor: string;
+    motif: 'lotus' | 'star' | 'castle' | 'compass' | 'classic' | 'spark';
+  };
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  coverImageUrl?: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+const SERVER_SHELF_COVERS: Record<string, ServerLibraryBook['cover']> = {
+  'bac-ho': {
+    gradientFrom: '#991B1B',
+    gradientTo: '#5C0F0F',
+    spineColor: '#450A0A',
+    accentColor: '#FACC15',
+    textColor: '#FFFBEB',
+    motif: 'lotus',
+  },
+  'to-quoc': {
+    gradientFrom: '#DC2626',
+    gradientTo: '#1D4ED8',
+    spineColor: '#7F1D1D',
+    accentColor: '#FDE047',
+    textColor: '#FFFBEB',
+    motif: 'star',
+  },
+  'thieu-nhi': {
+    gradientFrom: '#16A34A',
+    gradientTo: '#0D9488',
+    spineColor: '#14532D',
+    accentColor: '#FEF08A',
+    textColor: '#F0FDF4',
+    motif: 'castle',
+  },
+  'tuoi-teen': {
+    gradientFrom: '#3730A3',
+    gradientTo: '#1E1B4B',
+    spineColor: '#17153B',
+    accentColor: '#5EEAD4',
+    textColor: '#EEF2FF',
+    motif: 'compass',
+  },
+  'kinh-dien': {
+    gradientFrom: '#78350F',
+    gradientTo: '#451A03',
+    spineColor: '#290F02',
+    accentColor: '#FACC15',
+    textColor: '#FEF3C7',
+    motif: 'classic',
+  },
+  'read-share-inspire': {
+    gradientFrom: '#0284C7',
+    gradientTo: '#0F766E',
+    spineColor: '#0C4A6E',
+    accentColor: '#FDE047',
+    textColor: '#F0F9FF',
+    motif: 'spark',
+  },
+};
+
+const MEDIA_MIME_TO_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+};
+
+const MEDIA_EXT_TO_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const SAFE_MEDIA_FILENAME_REGEX = /^[a-zA-Z0-9._-]{4,120}$/;
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+const MAX_BOOK_FILE_BYTES = 25 * 1024 * 1024;
+
+let libraryBooksStore: ServerLibraryBook[] = [];
+let libraryBooksStoreMtimeMs = 0;
+
+function normalizeShelfId(raw: unknown, fallback = 'thieu-nhi'): string {
+  const s = String(raw ?? '').trim();
+  return VALID_SHELF_IDS.has(s) ? s : fallback;
+}
+
+function sanitizePublicCoverUrl(raw: unknown): string | undefined {
+  const val = String(raw ?? '').trim();
+  if (!val) return undefined;
+  if (val.startsWith('/api/library/media/')) {
+    const fileId = val.slice('/api/library/media/'.length);
+    return SAFE_MEDIA_FILENAME_REGEX.test(fileId) ? val : undefined;
+  }
+  if (/^https?:\/\//i.test(val) && val.length <= 2048) {
+    return val;
+  }
+  return undefined;
+}
+
+function ensureLibraryMediaDir() {
+  if (!fs.existsSync(LIBRARY_MEDIA_DIR)) {
+    fs.mkdirSync(LIBRARY_MEDIA_DIR, { recursive: true });
+  }
+}
+
+function saveBase64MediaFile(
+  dataUrl: string,
+  kind: 'cover' | 'file'
+): { url: string; fileId: string; size: number; mime: string } | null {
+  const match = /^data:([a-z0-9.+\/-]+);base64,([a-zA-Z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = MEDIA_MIME_TO_EXT[mime];
+  if (!ext) return null;
+  if (kind === 'cover' && !mime.startsWith('image/')) return null;
+  if (kind === 'file' && mime !== 'application/pdf' && mime !== 'text/plain') return null;
+
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  const maxBytes = kind === 'cover' ? MAX_COVER_BYTES : MAX_BOOK_FILE_BYTES;
+  if (buffer.length === 0 || buffer.length > maxBytes) return null;
+
+  ensureLibraryMediaDir();
+  const fileId = `${kind}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  const targetPath = path.resolve(LIBRARY_MEDIA_DIR, fileId);
+  if (!targetPath.startsWith(LIBRARY_MEDIA_DIR + path.sep)) return null;
+
+  fs.writeFileSync(targetPath, buffer);
+  return {
+    url: `/api/library/media/${fileId}`,
+    fileId,
+    size: buffer.length,
+    mime,
+  };
+}
+
+function extractMediaFileIdFromUrl(url?: string): string | null {
+  if (!url || !url.startsWith('/api/library/media/')) return null;
+  const id = url.slice('/api/library/media/'.length);
+  return SAFE_MEDIA_FILENAME_REGEX.test(id) ? id : null;
+}
+
+function cleanupUnreferencedMedia(candidateUrls: (string | undefined)[]) {
+  const referenced = new Set<string>();
+  for (const b of libraryBooksStore) {
+    const covId = extractMediaFileIdFromUrl(b.coverImageUrl);
+    const fileId = extractMediaFileIdFromUrl(b.fileUrl);
+    if (covId) referenced.add(covId);
+    if (fileId) referenced.add(fileId);
+  }
+  for (const url of candidateUrls) {
+    const id = extractMediaFileIdFromUrl(url);
+    if (!id || referenced.has(id)) continue;
+    try {
+      const resolved = path.resolve(LIBRARY_MEDIA_DIR, id);
+      if (resolved.startsWith(LIBRARY_MEDIA_DIR + path.sep) && fs.existsSync(resolved)) {
+        fs.unlinkSync(resolved);
+      }
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+}
+
+function loadLibraryBooksStore() {
+  try {
+    if (!fs.existsSync(LIBRARY_BOOKS_STORE_FILE)) {
+      libraryBooksStore = [];
+      return;
+    }
+    const stat = fs.statSync(LIBRARY_BOOKS_STORE_FILE);
+    const raw = fs.readFileSync(LIBRARY_BOOKS_STORE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      libraryBooksStore = [];
+      return;
+    }
+    libraryBooksStore = parsed
+      .filter((item): item is ServerLibraryBook => Boolean(item && typeof item === 'object' && item.title))
+      .map((item) => {
+        const shelfId = normalizeShelfId(
+          Array.isArray(item.shelfIds) ? item.shelfIds[0] : undefined
+        );
+        return {
+          ...item,
+          isUploaded: true as const,
+          shelfIds: [shelfId],
+          cover: item.cover && item.cover.gradientFrom ? item.cover : SERVER_SHELF_COVERS[shelfId],
+        };
+      });
+    libraryBooksStoreMtimeMs = stat.mtimeMs;
+  } catch {
+    libraryBooksStore = [];
+  }
+}
+
+function ensureFreshLibraryBooksStore() {
+  try {
+    if (!fs.existsSync(LIBRARY_BOOKS_STORE_FILE)) return;
+    const stat = fs.statSync(LIBRARY_BOOKS_STORE_FILE);
+    if (stat.mtimeMs !== libraryBooksStoreMtimeMs) {
+      loadLibraryBooksStore();
+    }
+  } catch {
+    // ignore transient stat error
+  }
+}
+
+function saveLibraryBooksStore() {
+  try {
+    fs.writeFileSync(LIBRARY_BOOKS_STORE_FILE, JSON.stringify(libraryBooksStore, null, 2), 'utf-8');
+    const stat = fs.statSync(LIBRARY_BOOKS_STORE_FILE);
+    libraryBooksStoreMtimeMs = stat.mtimeMs;
+  } catch {
+    // non-fatal
+  }
+}
+
+loadLibraryBooksStore();
 
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -1041,14 +1342,15 @@ function buildBackupPuzzle(title: string, author: string): Omit<CachedQuizPayloa
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, cachedBooks: quizCache.size });
+    res.json({ ok: true, cachedBooks: quizCache.size, libraryBooks: libraryBooksStore.length });
   });
 
   // ==================== ADMIN AUTHENTICATION (SERVER-SIDE EMAIL + SCRYPT PASSWORD) ====================
   app.get('/api/admin/auth/status', (_req: Request, res: Response) => {
+    ensureFreshAdminAuthStore();
     const lists = getEffectiveAdminLists();
     const isFirstSetup = !lists.configuredViaEnv && !lists.primaryAdminEmail && lists.adminEmails.length === 0;
     res.json({
@@ -1141,6 +1443,7 @@ async function startServer() {
   });
 
   app.post('/api/admin/auth/login', (req: Request, res: Response) => {
+    ensureFreshAdminAuthStore();
     const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password ?? '');
     const confirmPassword =
@@ -2047,6 +2350,301 @@ Với mỗi cuốn sách, trả về chính xác:
       const { status, message } = getFriendlyError(error);
       res.status(status).json({ error: message });
     }
+  });
+
+  // ==================== BOOK WORLD LIBRARY API (SERVER-PERSISTED BOOKS & MEDIA) ====================
+  app.get('/api/library/books', (_req: Request, res: Response) => {
+    ensureFreshLibraryBooksStore();
+    res.json({ books: libraryBooksStore });
+  });
+
+  app.get('/api/library/media/:fileId', (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId ?? '');
+    if (!SAFE_MEDIA_FILENAME_REGEX.test(fileId)) {
+      res.status(400).json({ error: 'Tên tệp không hợp lệ.' });
+      return;
+    }
+    const ext = path.extname(fileId).toLowerCase();
+    const contentType = MEDIA_EXT_TO_MIME[ext];
+    if (!contentType) {
+      res.status(403).json({ error: 'Định dạng tệp không được hỗ trợ.' });
+      return;
+    }
+    const resolved = path.resolve(LIBRARY_MEDIA_DIR, fileId);
+    if (!resolved.startsWith(LIBRARY_MEDIA_DIR + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Không tìm thấy tệp phương tiện.' });
+      return;
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(resolved);
+  });
+
+  app.post('/api/library/books/bulk', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'admin');
+    if (!session) return;
+    ensureFreshLibraryBooksStore();
+
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (rawItems.length === 0 || rawItems.length > 500) {
+      res.status(400).json({ error: 'Danh sách đầu sách gửi lên phải có từ 1 đến 500 cuốn.' });
+      return;
+    }
+
+    const defaultShelfId = normalizeShelfId(req.body?.defaultShelfId);
+    const overwriteExisting = req.body?.overwriteExisting !== false;
+    const overrideShelf = req.body?.overrideShelf !== false;
+    const sourceFileName = String(req.body?.fileName ?? '').trim().slice(0, 200);
+    const sourceFileType = String(req.body?.fileType ?? 'catalog/excel').trim().slice(0, 100);
+    const uploadedBy =
+      String(req.body?.uploadedBy ?? '').trim().slice(0, 120) || `Admin (${session.email})`;
+
+    let sharedFileUrl: string | undefined;
+    let sharedFileSize = 0;
+    let sharedFileMime = sourceFileType;
+    if (typeof req.body?.sharedFileDataUrl === 'string' && req.body.sharedFileDataUrl.startsWith('data:')) {
+      const savedShared = saveBase64MediaFile(req.body.sharedFileDataUrl, 'file');
+      if (!savedShared) {
+        res.status(400).json({ error: 'Tệp sách PDF đính kèm không hợp lệ hoặc vượt quá 25MB.' });
+        return;
+      }
+      sharedFileUrl = savedShared.url;
+      sharedFileSize = savedShared.size;
+      sharedFileMime = savedShared.mime;
+    }
+
+    const existing = [...libraryBooksStore];
+    const existingIndexById = new Map<string, number>();
+    const existingIndexByKey = new Map<string, number>();
+    const existingIndexByTitle = new Map<string, number>();
+    existing.forEach((b, idx) => {
+      existingIndexById.set(b.id, idx);
+      const tKey = b.title.trim().toLowerCase();
+      existingIndexByKey.set(`${tKey}::${b.author.trim().toLowerCase()}`, idx);
+      if (!existingIndexByTitle.has(tKey)) existingIndexByTitle.set(tKey, idx);
+    });
+
+    const newEntries: ServerLibraryBook[] = [];
+    const seenInBatch = new Set<string>();
+    const obsoleteMediaUrls: (string | undefined)[] = [];
+    const baseTime = Date.now();
+    let updated = 0;
+    let skippedDuplicates = 0;
+    let coversImported = 0;
+
+    for (let idx = 0; idx < rawItems.length; idx += 1) {
+      const item = rawItems[idx] as Record<string, unknown>;
+      const title = String(item?.title ?? '').trim().slice(0, 300);
+      if (!title) continue;
+      const author = String(item?.author ?? '').trim().slice(0, 200) || 'Nhiều tác giả';
+      const titleKey = title.toLowerCase();
+      const dedupKey = `${titleKey}::${author.toLowerCase()}`;
+      if (seenInBatch.has(dedupKey)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      seenInBatch.add(dedupKey);
+
+      const itemShelf = item?.shelfId ? normalizeShelfId(item.shelfId, defaultShelfId) : defaultShelfId;
+      const shelfId = overrideShelf ? defaultShelfId : itemShelf;
+      const publisher = String(item?.publisher ?? '').trim().slice(0, 200) || undefined;
+      const year = String(item?.year ?? '').trim().slice(0, 20) || String(new Date().getFullYear());
+      const pagesRaw = String(item?.pages ?? '').trim().slice(0, 40);
+      const parsedPages = parseInt(pagesRaw, 10);
+      const pages = Number.isFinite(parsedPages) && parsedPages > 0 ? parsedPages : 160;
+      const genre = String(item?.genre ?? '').trim().slice(0, 120) || 'Danh mục thư viện';
+      const rawSummary = String(item?.summary ?? '').trim().slice(0, 25000);
+      const hasCustomSummary = rawSummary.length > 0;
+      const summary =
+        rawSummary ||
+        `Đầu sách "${title}" của tác giả ${author}${publisher ? ` (${publisher})` : ''}.`;
+
+      let resolvedCoverUrl: string | undefined;
+      if (typeof item?.coverDataUrl === 'string' && item.coverDataUrl.startsWith('data:')) {
+        const savedCover = saveBase64MediaFile(item.coverDataUrl, 'cover');
+        if (savedCover) {
+          resolvedCoverUrl = savedCover.url;
+          coversImported += 1;
+        }
+      } else {
+        const cleanUrl = sanitizePublicCoverUrl(item?.coverImageUrl);
+        if (cleanUrl) {
+          resolvedCoverUrl = cleanUrl;
+          coversImported += 1;
+        }
+      }
+
+      let resolvedFileUrl = sharedFileUrl;
+      let resolvedFileSize = sharedFileSize;
+      let resolvedFileMime = sharedFileMime;
+      let resolvedFileName = String(item?.fileName ?? sourceFileName).trim().slice(0, 200);
+      if (typeof item?.fileDataUrl === 'string' && item.fileDataUrl.startsWith('data:')) {
+        const savedFile = saveBase64MediaFile(item.fileDataUrl, 'file');
+        if (savedFile) {
+          resolvedFileUrl = savedFile.url;
+          resolvedFileSize = savedFile.size;
+          resolvedFileMime = savedFile.mime;
+        }
+      }
+
+      const itemId = typeof item?.id === 'string' && item.id.trim().length > 0 ? item.id.trim().slice(0, 120) : '';
+      const existingIdx =
+        (itemId ? existingIndexById.get(itemId) : undefined) ??
+        existingIndexByKey.get(dedupKey) ??
+        (overwriteExisting ? existingIndexByTitle.get(titleKey) : undefined);
+
+      if (existingIdx !== undefined) {
+        if (!overwriteExisting) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        const prev = existing[existingIdx];
+        if (resolvedCoverUrl && prev.coverImageUrl && prev.coverImageUrl !== resolvedCoverUrl) {
+          obsoleteMediaUrls.push(prev.coverImageUrl);
+        }
+        if (resolvedFileUrl && prev.fileUrl && prev.fileUrl !== resolvedFileUrl) {
+          obsoleteMediaUrls.push(prev.fileUrl);
+        }
+        existing[existingIdx] = {
+          ...prev,
+          shelfIds: [shelfId],
+          title,
+          author: String(item?.author ?? '').trim().slice(0, 200) || prev.author,
+          publisher: publisher ?? prev.publisher,
+          genre: String(item?.genre ?? '').trim().slice(0, 120) || prev.genre,
+          year: String(item?.year ?? '').trim().slice(0, 20) || prev.year,
+          pages: pagesRaw ? pages : prev.pages,
+          pagesLabel: pagesRaw || prev.pagesLabel,
+          shortDesc: hasCustomSummary ? rawSummary : prev.shortDesc,
+          fullSummary: hasCustomSummary ? rawSummary : prev.fullSummary,
+          hasCustomSummary: hasCustomSummary || prev.hasCustomSummary,
+          cover: SERVER_SHELF_COVERS[shelfId],
+          coverImageUrl: resolvedCoverUrl ?? prev.coverImageUrl,
+          hasAttachedFile: Boolean(resolvedFileUrl || prev.hasAttachedFile),
+          fileUrl: resolvedFileUrl ?? prev.fileUrl,
+          fileName: resolvedFileName || prev.fileName,
+          fileType: resolvedFileUrl ? resolvedFileMime : prev.fileType,
+          fileSize: resolvedFileUrl ? resolvedFileSize : prev.fileSize,
+          uploadedBy,
+          uploadedAt: new Date().toISOString(),
+        };
+        updated += 1;
+        continue;
+      }
+
+      const hasAttachedFile = Boolean(resolvedFileUrl);
+      const id = itemId || `lib-${baseTime}-${idx}-${crypto.randomBytes(3).toString('hex')}`;
+      newEntries.push({
+        id,
+        isUploaded: true,
+        hasAttachedFile,
+        fileUrl: resolvedFileUrl,
+        shelfIds: [shelfId],
+        title,
+        author,
+        publisher,
+        genre,
+        year,
+        pages,
+        pagesLabel: pagesRaw || undefined,
+        ageGroup: 'Dành cho học sinh',
+        shortDesc: summary,
+        fullSummary: summary,
+        hasCustomSummary,
+        highlights: [
+          ...(publisher ? [`Nhà xuất bản: ${publisher} (${year})`] : [`Năm xuất bản: ${year}`]),
+          `Số trang: ${pagesRaw || pages} trang`,
+          ...(resolvedFileName ? [`Nguồn tệp: ${resolvedFileName}`] : []),
+        ],
+        cover: SERVER_SHELF_COVERS[shelfId],
+        coverImageUrl: resolvedCoverUrl,
+        fileName: resolvedFileName,
+        fileType: resolvedFileMime || 'catalog/excel',
+        fileSize: resolvedFileSize,
+        uploadedBy,
+        uploadedAt: new Date().toISOString(),
+      });
+    }
+
+    libraryBooksStore = [...newEntries, ...existing];
+    saveLibraryBooksStore();
+    cleanupUnreferencedMedia(obsoleteMediaUrls);
+
+    res.json({
+      books: libraryBooksStore,
+      added: newEntries.length,
+      updated,
+      skippedDuplicates,
+      coversImported,
+    });
+  });
+
+  app.patch('/api/library/books/:id', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'admin');
+    if (!session) return;
+    ensureFreshLibraryBooksStore();
+
+    const bookId = String(req.params.id ?? '').trim();
+    const idx = libraryBooksStore.findIndex((b) => b.id === bookId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy đầu sách cần cập nhật.' });
+      return;
+    }
+
+    const current = libraryBooksStore[idx];
+    const obsoleteMediaUrls: (string | undefined)[] = [];
+    let nextShelfIds = current.shelfIds;
+    let nextCover = current.cover;
+    let nextCoverImageUrl = current.coverImageUrl;
+
+    if (req.body?.shelfId !== undefined) {
+      const requestedShelf = String(req.body.shelfId).trim();
+      if (!VALID_SHELF_IDS.has(requestedShelf)) {
+        res.status(400).json({ error: 'Danh mục tủ sách không hợp lệ.' });
+        return;
+      }
+      nextShelfIds = [requestedShelf];
+      nextCover = SERVER_SHELF_COVERS[requestedShelf];
+    }
+
+    if (typeof req.body?.coverDataUrl === 'string' && req.body.coverDataUrl.startsWith('data:')) {
+      const savedCover = saveBase64MediaFile(req.body.coverDataUrl, 'cover');
+      if (!savedCover) {
+        res.status(400).json({ error: 'Ảnh bìa không hợp lệ hoặc vượt quá 5MB (chỉ hỗ trợ PNG/JPG/WebP/GIF).' });
+        return;
+      }
+      if (current.coverImageUrl) obsoleteMediaUrls.push(current.coverImageUrl);
+      nextCoverImageUrl = savedCover.url;
+    }
+
+    libraryBooksStore[idx] = {
+      ...current,
+      shelfIds: nextShelfIds,
+      cover: nextCover,
+      coverImageUrl: nextCoverImageUrl,
+    };
+    saveLibraryBooksStore();
+    cleanupUnreferencedMedia(obsoleteMediaUrls);
+    res.json({ books: libraryBooksStore });
+  });
+
+  app.delete('/api/library/books/:id', (req: Request, res: Response) => {
+    const session = requireAdminAuth(req, res, 'admin');
+    if (!session) return;
+    ensureFreshLibraryBooksStore();
+
+    const bookId = String(req.params.id ?? '').trim();
+    const target = libraryBooksStore.find((b) => b.id === bookId);
+    if (!target) {
+      res.json({ books: libraryBooksStore });
+      return;
+    }
+
+    libraryBooksStore = libraryBooksStore.filter((b) => b.id !== bookId);
+    saveLibraryBooksStore();
+    cleanupUnreferencedMedia([target.coverImageUrl, target.fileUrl]);
+    res.json({ books: libraryBooksStore });
   });
 
   const isProd = process.env.NODE_ENV === 'production';

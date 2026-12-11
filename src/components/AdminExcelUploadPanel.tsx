@@ -31,6 +31,7 @@ interface AdminExcelUploadPanelProps {
   initialTarget?: ExcelUploadTarget;
   defaultShelfId?: BookShelfId | '';
   uploadedBy: string;
+  adminToken?: string | null;
   onClose?: () => void;
   onStudentsImported: (summaryMsg: string) => void;
   onBooksImported: (nextBooks: UploadedBookMeta[], summaryMsg: string) => void;
@@ -40,6 +41,7 @@ export function AdminExcelUploadPanel({
   initialTarget = 'students',
   defaultShelfId = '',
   uploadedBy,
+  adminToken,
   onClose,
   onStudentsImported,
   onBooksImported,
@@ -219,6 +221,7 @@ export function AdminExcelUploadPanel({
           uploadedBy,
           overwriteExisting: overwriteExistingBooks,
           overrideShelf: applyShelfToAll,
+          adminToken,
         });
 
         const targetShelfName = selectedShelfMeta?.shortTitle ?? 'Thư viện';

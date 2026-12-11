@@ -54,7 +54,7 @@ import {
   TrophyLaurelIcon,
 } from './StorybookIcons';
 
-const SIDEBAR_CASTLE_BOOK_IMG = '/src/assets/images/sidebar_castle_book_1796892114009.jpg';
+const SIDEBAR_ROBOT_IMG = '/src/assets/images/sidebar_reading_robot_1796870870256.jpg';
 const SKY_CANOPY_IMG = '/src/assets/images/sky_canopy_backdrop_1796869421279.jpg';
 
 const NAV_3D_ICONS: Record<SidebarView, string> = {
@@ -104,13 +104,13 @@ type SidebarView =
 
 function SidebarBrandLogo() {
   return (
-    <div className="flex flex-col items-center text-center select-none relative pt-1">
+    <div className="flex flex-col items-center text-center select-none relative pt-0.5">
       <div className="relative flex items-center justify-center">
         <div
           aria-hidden="true"
           className="absolute inset-0 -m-2 rounded-full bg-amber-300/25 blur-xl pointer-events-none"
         />
-        <svg viewBox="0 0 144 68" className="w-[124px] h-[58px] relative drop-shadow-[0_6px_12px_rgba(3,18,48,0.55)]" aria-hidden="true">
+        <svg viewBox="0 0 144 68" className="w-[114px] h-[52px] relative drop-shadow-[0_6px_12px_rgba(3,18,48,0.55)]" aria-hidden="true">
           <defs>
             <linearGradient id="logoBookGold" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#FFF7CC" />
@@ -154,12 +154,12 @@ function SidebarBrandLogo() {
           <line x1="72" y1="32" x2="72" y2="49" stroke="#D97706" strokeWidth="2" />
         </svg>
       </div>
-      <p className="font-display font-extrabold text-[17.5px] leading-[1.12] tracking-wide mt-0.5 bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(3,18,48,0.65)]">
+      <p className="font-display font-extrabold text-[17px] leading-[1.12] tracking-wide mt-0.5 bg-gradient-to-b from-[#FFF7BD] via-[#FFE066] to-[#F59E0B] bg-clip-text text-transparent drop-shadow-[0_2px_6px_rgba(3,18,48,0.65)]">
         AI READING
         <br />
         PASSPORT
       </p>
-      <p className="text-[9px] font-display font-extrabold tracking-[0.06em] text-sky-100/95 mt-1 leading-tight">
+      <p className="text-[9.5px] font-display font-extrabold tracking-[0.05em] text-sky-100/95 mt-0.5 leading-tight">
         HỘ CHIẾU SÁCH THÔNG MINH
       </p>
     </div>
@@ -356,7 +356,7 @@ export function DashboardView({
   };
 
   const sidebarContent = (
-    <div className="h-full flex flex-col justify-between bg-gradient-to-b from-[#08307E] via-[#0B429D] to-[#06225E] text-white pt-4 pb-0 select-none overflow-y-auto relative border-r border-sky-300/25">
+    <div className="h-full flex flex-col justify-between bg-gradient-to-b from-[#082E78] via-[#0C429E] to-[#06225E] text-white pt-3.5 pb-3 select-none overflow-y-auto relative border-r border-sky-300/25">
       {/* Soft top starlight radial glow */}
       <div
         aria-hidden="true"
@@ -364,7 +364,7 @@ export function DashboardView({
       />
 
       {/* Top Logo + Royal Blue Navigation with Golden Glossy Active Pill */}
-      <div className="space-y-4 relative z-10">
+      <div className="space-y-3 relative z-10">
         <div className="px-3 flex items-center justify-between md:justify-center">
           <button
             type="button"
@@ -383,7 +383,7 @@ export function DashboardView({
           </button>
         </div>
 
-        <nav aria-label="Điều hướng AI Reading Passport - Hộ chiếu sách thông minh" className="px-2.5 space-y-1.5">
+        <nav aria-label="Điều hướng AI Reading Passport - Hộ chiếu sách thông minh" className="px-2.5 space-y-1">
           {navItems
             .filter((item) => !item.disabled)
             .map((item) => {
@@ -395,17 +395,17 @@ export function DashboardView({
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectNav(item.id)}
-                  className={`group w-full min-h-[48px] px-3 py-1.5 rounded-full flex items-center gap-3 text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                  className={`group w-full min-h-[44px] px-2.5 py-1.5 rounded-full flex items-center gap-2.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
                     active
-                      ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C] border-2 border-[#FFFCE0] shadow-[0_0_22px_rgba(250,204,21,0.58),0_6px_14px_rgba(4,20,56,0.38)] scale-[1.02]'
+                      ? 'bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] text-[#0B224C] border-2 border-[#FFFCE0] shadow-[0_0_20px_rgba(250,204,21,0.52),0_5px_12px_rgba(4,20,56,0.34)]'
                       : 'text-white/95 hover:bg-white/12 hover:translate-x-0.5'
                   }`}
                 >
                   <span
-                    className={`w-9 h-9 rounded-xl shrink-0 overflow-hidden flex items-center justify-center transition-transform duration-150 group-hover:scale-105 ${
+                    className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center transition-transform duration-150 group-hover:scale-105 ${
                       active
-                        ? 'bg-white/95 ring-2 ring-white shadow-sm'
-                        : 'bg-white/90 ring-1 ring-white/40 shadow-sm'
+                        ? 'bg-[#FFFDF5] ring-2 ring-white shadow-sm'
+                        : 'bg-[#FFFDF5]/95 ring-1 ring-white/45 shadow-sm'
                     }`}
                   >
                     {!imgFailed ? (
@@ -419,16 +419,16 @@ export function DashboardView({
                         className="w-full h-full object-cover scale-108"
                       />
                     ) : (
-                      <FallbackIcon className="w-6 h-6" />
+                      <FallbackIcon className="w-5 h-5" />
                     )}
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block font-display font-extrabold text-[13.5px] leading-tight tracking-tight">
+                    <span className="block font-display font-extrabold text-[13px] leading-tight tracking-tight whitespace-nowrap truncate">
                       {item.label}
                     </span>
                     {item.subBadge && (
                       <span
-                        className={`block font-mono text-[10px] font-bold leading-tight mt-0.5 ${
+                        className={`block font-mono text-[10px] font-bold leading-tight mt-0.5 whitespace-nowrap ${
                           active ? 'text-[#5C2B07]' : 'text-[#FFE57F]'
                         }`}
                       >
@@ -442,46 +442,50 @@ export function DashboardView({
         </nav>
       </div>
 
-      {/* Bottom Magical Open-Book Castle Artwork + Robot AI Quick Trigger */}
-      <div className="relative mt-3 pt-2 z-10 overflow-hidden">
-        <div className="px-3 pb-1 relative z-20 flex justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setAiChatOpen(true);
-            }}
-            aria-label="Mở trợ lý Robot AI thông minh để hỏi đáp về sách"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-[#FFE985] via-[#FACC15] to-[#F59E0B] hover:brightness-105 text-[#2B1700] border border-[#FFFBE0] text-[11.5px] font-display font-extrabold shadow-[0_6px_16px_rgba(250,204,21,0.45)] transition-transform hover:scale-105 cursor-pointer"
-          >
+      {/* Restored Original Bottom 3D Reading Robot Mascot + Hỏi Robot AI Trigger */}
+      <div className="relative mt-2 pt-2 px-3 z-10 flex flex-col items-center">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setAiChatOpen(true);
+          }}
+          aria-label="Mở trợ lý Robot AI thông minh để hỏi đáp về sách"
+          className="group w-full rounded-2xl bg-gradient-to-b from-[#0C3B8F]/80 via-[#092C70]/90 to-[#051B4A]/95 border border-sky-300/25 hover:border-[#FDE047]/70 px-3 pt-2 pb-2.5 flex flex-col items-center gap-1.5 shadow-[0_8px_20px_rgba(3,16,46,0.42)] transition-all duration-150 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+        >
+          {!robotFailed ? (
+            <div className="relative w-[108px] h-[108px] -mt-1 rounded-full overflow-hidden flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="absolute inset-2 rounded-full bg-sky-300/20 blur-md group-hover:bg-amber-300/25 transition-colors"
+              />
+              <img
+                src={SIDEBAR_ROBOT_IMG}
+                alt="Trợ lý Robot AI đọc sách"
+                referrerPolicy="no-referrer"
+                onError={() => setRobotFailed(true)}
+                className="relative w-full h-full object-cover scale-110 [mask-image:radial-gradient(circle,black_58%,transparent_96%)] transition-transform duration-200 group-hover:scale-115"
+              />
+            </div>
+          ) : (
+            <div className="py-2 flex justify-center opacity-90">
+              <BookStackLargeIcon className="w-12 h-9" />
+            </div>
+          )}
+
+          <span className="inline-flex items-center justify-center gap-1.5 w-full px-3.5 py-1.5 rounded-full bg-gradient-to-b from-[#FFE985] via-[#FACC15] to-[#F59E0B] group-hover:brightness-105 text-[#1B1200] border border-[#FFFBE0] text-[12px] font-display font-extrabold shadow-[0_4px_14px_rgba(250,204,21,0.45)] whitespace-nowrap">
             <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Hỏi Robot AI</span>
-          </button>
-        </div>
-
-        {!robotFailed ? (
-          <div className="relative w-full h-[156px] -mt-3 pointer-events-none select-none overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_24%,black_100%)]">
-            <img
-              src={SIDEBAR_CASTLE_BOOK_IMG}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={() => setRobotFailed(true)}
-              className="w-full h-full object-cover object-center"
-            />
-          </div>
-        ) : (
-          <div className="py-4 flex justify-center opacity-80">
-            <BookStackLargeIcon className="w-12 h-9" />
-          </div>
-        )}
+          </span>
+        </button>
       </div>
     </div>
   );
 
   return (
     <div className="min-h-screen flex bg-[#6CC4FA]">
-      {/* Fixed Left Sidebar visible on tablet & desktop (>= md), 210–218px wide */}
-      <aside className="hidden md:block w-[210px] lg:w-[218px] shrink-0 sticky top-0 h-screen z-30 shadow-[6px_0_26px_rgba(4,24,46,0.34)]">
+      {/* Fixed Left Sidebar visible on tablet & desktop (>= md), 232–244px wide */}
+      <aside className="hidden md:block w-[232px] lg:w-[244px] shrink-0 sticky top-0 h-screen z-30 shadow-[6px_0_26px_rgba(4,24,46,0.34)]">
         {sidebarContent}
       </aside>
 
@@ -492,7 +496,7 @@ export function DashboardView({
             className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-[224px] max-w-[84vw] h-full shadow-2xl z-10">
+          <aside className="relative w-[244px] max-w-[84vw] h-full shadow-2xl z-10">
             {sidebarContent}
           </aside>
         </div>

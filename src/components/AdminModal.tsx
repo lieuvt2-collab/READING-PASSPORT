@@ -47,12 +47,14 @@ import { AvatarStamp } from './AvatarStamp';
 import { AdminExcelUploadPanel, type ExcelUploadTarget } from './AdminExcelUploadPanel';
 import { BOOK_SHELVES, type BookShelfId } from '../data/bookWorldData';
 import {
+  fetchLibraryBooksFromServer,
   formatFileSize,
   getFileExtensionBadge,
   getUploadedBooks,
   importCatalogBooksFromPdf,
   loadCoverBlobObjectUrl,
   removeUploadedBook,
+  syncLocalBooksToServer,
   updateUploadedBookCover,
   updateUploadedBookShelf,
   uploadBookToLibrary,
@@ -252,7 +254,10 @@ export function AdminModal({
     purgeLegacyClientAdminStorage();
   }, []);
 
-  // Refresh auth status from server whenever the Admin modal opens; clear transient sensitive codes on close
+  const adminTokenRef = useRef<string | null>(null);
+  adminTokenRef.current = adminToken;
+
+  // Refresh auth status and server library books whenever the Admin modal opens
   useEffect(() => {
     if (!open) {
       setFreshRecoveryCode(null);
@@ -263,12 +268,17 @@ export function AdminModal({
     }
     let cancelled = false;
 
+    void fetchLibraryBooksFromServer().then((serverBooks) => {
+      if (!cancelled) setUploadedLibraryBooks(serverBooks);
+    });
+
     const loadStatus = async () => {
       setAuthStatusLoading(true);
       try {
-        if (adminToken) {
+        const currentToken = adminTokenRef.current;
+        if (currentToken) {
           const meRes = await fetch('/api/admin/auth/me', {
-            headers: { Authorization: `Bearer ${adminToken}` },
+            headers: { Authorization: `Bearer ${currentToken}` },
           });
           if (!cancelled && meRes.ok) {
             const data = await meRes.json();
@@ -280,9 +290,12 @@ export function AdminModal({
             setViewerEmails(Array.isArray(data.viewerEmails) ? data.viewerEmails : []);
             return;
           }
-          if (!cancelled) {
+          // Only clear session on explicit 401 Unauthorized; preserve session on transient network/5xx errors
+          if (!cancelled && meRes.status === 401) {
             setAdminToken(null);
             setSessionEmail(null);
+          } else if (!cancelled && currentToken) {
+            return;
           }
         }
 
@@ -304,7 +317,21 @@ export function AdminModal({
     return () => {
       cancelled = true;
     };
-  }, [open, adminToken]);
+  }, [open]);
+
+  // Once an Admin is authenticated, automatically sync any legacy browser-local books up to the server
+  useEffect(() => {
+    if (!open || !adminToken || activeRole !== 'admin') return;
+    let cancelled = false;
+    void syncLocalBooksToServer(adminToken).then((syncedBooks) => {
+      if (!cancelled) {
+        setUploadedLibraryBooks(syncedBooks);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, adminToken, activeRole]);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -829,6 +856,7 @@ export function AdminModal({
         shortDesc: adminBookDesc,
         coverImageUrl: adminBookCover,
         uploadedBy: `Admin (${sessionEmail || 'Quản trị viên'})`,
+        adminToken,
       });
       setUploadedLibraryBooks(next);
       window.dispatchEvent(new Event('hcds-library-updated'));
@@ -923,6 +951,7 @@ export function AdminModal({
         shelfId: targetShelf,
         extractedBooks: data.books as ExtractedPdfBookInput[],
         uploadedBy: `Admin (${sessionEmail || 'Quản trị viên'})`,
+        adminToken,
       });
       setUploadedLibraryBooks(res.books);
       window.dispatchEvent(new Event('hcds-library-updated'));
@@ -955,9 +984,9 @@ export function AdminModal({
     }
   };
 
-  const handleChangeUploadedBookShelf = (bookId: string, nextShelf: BookShelfId) => {
+  const handleChangeUploadedBookShelf = async (bookId: string, nextShelf: BookShelfId) => {
     try {
-      const next = updateUploadedBookShelf(bookId, nextShelf);
+      const next = await updateUploadedBookShelf(bookId, nextShelf, adminToken);
       setUploadedLibraryBooks(next);
       window.dispatchEvent(new Event('hcds-library-updated'));
       const shelfName = BOOK_SHELVES.find((s) => s.id === nextShelf)?.shortTitle ?? 'Thư viện';
@@ -968,10 +997,14 @@ export function AdminModal({
   };
 
   const handleAdminRemoveUploadedBook = async (bookId: string) => {
-    const next = await removeUploadedBook(bookId);
-    setUploadedLibraryBooks(next);
-    window.dispatchEvent(new Event('hcds-library-updated'));
-    flashBanner('Đã gỡ đầu sách tải lên khỏi Thư viện Book World.');
+    try {
+      const next = await removeUploadedBook(bookId, adminToken);
+      setUploadedLibraryBooks(next);
+      window.dispatchEvent(new Event('hcds-library-updated'));
+      flashBanner('Đã gỡ đầu sách tải lên khỏi Thư viện Book World.');
+    } catch (err) {
+      setAdminUploadErr(err instanceof Error ? err.message : 'Không thể gỡ đầu sách.');
+    }
   };
 
   const handleReplaceBookCover = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -989,7 +1022,7 @@ export function AdminModal({
       return;
     }
     try {
-      const next = await updateUploadedBookCover(targetId, file);
+      const next = await updateUploadedBookCover(targetId, file, adminToken);
       setUploadedLibraryBooks(next);
       window.dispatchEvent(new Event('hcds-library-updated'));
       flashBanner('Đã cập nhật ảnh bìa sách mới thành công!');
@@ -1469,7 +1502,7 @@ export function AdminModal({
 
               <button
                 type="submit"
-                disabled={loginBusy || authStatusLoading}
+                disabled={loginBusy}
                 className="w-full min-h-[46px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#FFF199] via-[#FDBB2D] to-[#F59E0B] hover:brightness-105 disabled:opacity-60 text-[#0B224C] border border-[#D97706]/40 shadow-[0_8px_18px_rgba(245,158,11,0.34)] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <span>
@@ -1627,6 +1660,7 @@ export function AdminModal({
                 initialTarget={excelUploaderTarget}
                 defaultShelfId={adminUploadShelf}
                 uploadedBy={`Admin (${sessionEmail || 'Quản trị viên'})`}
+                adminToken={adminToken}
                 onClose={() => setShowExcelUploader(false)}
                 onStudentsImported={(summaryMsg) => {
                   setRefreshTick((t) => t + 1);
@@ -2441,7 +2475,7 @@ export function AdminModal({
                             <select
                               value={currentShelfId}
                               onChange={(e) =>
-                                handleChangeUploadedBookShelf(b.id, e.target.value as BookShelfId)
+                                void handleChangeUploadedBookShelf(b.id, e.target.value as BookShelfId)
                               }
                               aria-label={`Đổi danh mục cho ${b.title}`}
                               className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-[#93C5FD] text-[11px] font-bold text-[#1D3E8A] cursor-pointer max-w-[165px]"

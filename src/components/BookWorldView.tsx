@@ -39,6 +39,7 @@ import {
   type LibraryBookItem,
 } from '../data/bookWorldData';
 import {
+  fetchLibraryBooksFromServer,
   formatFileSize,
   getBookFileBlob,
   getFileExtensionBadge,
@@ -266,10 +267,18 @@ export function BookWorldView({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const syncBooks = () => setUploadedBooks(getUploadedBooks());
+    let active = true;
+    const syncBooks = () => {
+      setUploadedBooks(getUploadedBooks());
+      void fetchLibraryBooksFromServer().then((serverBooks) => {
+        if (active) setUploadedBooks(serverBooks);
+      });
+    };
+    syncBooks();
     window.addEventListener('hcds-library-updated', syncBooks);
     window.addEventListener('storage', syncBooks);
     return () => {
+      active = false;
       window.removeEventListener('hcds-library-updated', syncBooks);
       window.removeEventListener('storage', syncBooks);
     };
@@ -310,23 +319,39 @@ export function BookWorldView({
   };
 
   const handleOpenUploadedFile = async (book: UploadedBookMeta, mode: 'read' | 'download') => {
-    const blob = await getBookFileBlob(book.fileBlobKey || book.id);
-    if (!blob) {
-      flashNotice('Không tìm thấy dữ liệu tệp sách trong bộ nhớ trình duyệt này.');
+    let url: string | null = null;
+    let shouldRevoke = false;
+    let blob: Blob | null = null;
+
+    if (book.fileUrl) {
+      url = book.fileUrl;
+    } else {
+      blob = await getBookFileBlob(book.fileBlobKey || book.id);
+      if (blob) {
+        url = URL.createObjectURL(blob);
+        shouldRevoke = true;
+      }
+    }
+
+    if (!url) {
+      flashNotice('Không tìm thấy tệp sách đính kèm cho đầu sách này.');
       return;
     }
-    const url = URL.createObjectURL(blob);
+
     if (mode === 'download') {
       const a = document.createElement('a');
       a.href = url;
-      a.download = book.fileName;
+      a.download = book.fileName || `${book.title}.pdf`;
       a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      if (shouldRevoke) window.setTimeout(() => URL.revokeObjectURL(url!), 4000);
       return;
     }
-    const lowerName = book.fileName.toLowerCase();
+
+    const lowerName = (book.fileName || '').toLowerCase();
     if (book.fileType.startsWith('text/') || lowerName.endsWith('.txt')) {
-      const textContent = await blob.text();
+      const textContent = blob
+        ? await blob.text()
+        : await fetch(url).then((r) => r.text()).catch(() => '');
       setReaderModal({
         title: book.title,
         fileName: book.fileName,
@@ -336,21 +361,20 @@ export function BookWorldView({
       });
       return;
     }
-    if (book.fileType === 'application/pdf' || lowerName.endsWith('.pdf')) {
+    if (book.fileType === 'application/pdf' || lowerName.endsWith('.pdf') || url.endsWith('.pdf')) {
       setReaderModal({
         title: book.title,
-        fileName: book.fileName,
+        fileName: book.fileName || `${book.title}.pdf`,
         url,
         mime: 'application/pdf',
       });
       return;
     }
-    // Other formats (EPUB, DOCX): trigger direct download cleanly
     const a = document.createElement('a');
     a.href = url;
-    a.download = book.fileName;
+    a.download = book.fileName || book.title;
     a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (shouldRevoke) window.setTimeout(() => URL.revokeObjectURL(url!), 4000);
     flashNotice(`Đang tải xuống "${book.fileName}" để mở trên thiết bị của bạn.`);
   };
 
@@ -1194,37 +1218,54 @@ export function BookWorldView({
             </form>
           )}
 
-          {/* Uploaded community book files (if any) */}
+          {/* Uploaded community books (shown with full cover & verbatim summary) */}
           {booksInActiveShelf.length > 0 && (
-            <section className="bg-white/95 rounded-[22px] border border-[#DCEBFA] p-5 space-y-3">
-              <h3 className="font-display text-base font-extrabold text-[#0C4A6E]">
-                Tệp sách cộng đồng chia sẻ ({booksInActiveShelf.length})
+            <section className="bg-white/95 rounded-[22px] border border-[#DCEBFA] p-5 space-y-4">
+              <h3 className="font-display text-base sm:text-lg font-extrabold text-[#0C4A6E]">
+                Đầu sách cộng đồng trong tủ ({booksInActiveShelf.length} cuốn)
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {booksInActiveShelf.map((book) => {
                   const uploaded = isUploadedBook(book) ? book : null;
+                  const hasFile = Boolean(uploaded && (uploaded.fileUrl || (uploaded.hasAttachedFile !== false && uploaded.fileName)));
                   return (
-                    <div
+                    <article
                       key={book.id}
-                      className="rounded-xl border border-[#DCEBFA] bg-[#F8FBFF] p-3.5 flex items-center justify-between gap-3"
+                      className="rounded-2xl border border-[#DCEBFA] bg-[#F8FBFF] p-4 flex gap-4 items-start hover:shadow-md transition-shadow"
                     >
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#0B224C] truncate">{book.title}</p>
-                        <p className="text-xs text-slate-600 truncate">
+                      <BookCoverArt book={book} size="sm" />
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <h4 className="font-display text-sm sm:text-base font-extrabold text-[#0B224C] leading-snug">
+                          {book.title}
+                        </h4>
+                        <p className="text-xs text-slate-600">
                           {book.author}
-                          {uploaded ? ` · ${getFileExtensionBadge(uploaded.fileName)} · ${formatFileSize(uploaded.fileSize)}` : ''}
+                          {book.publisher ? ` · ${book.publisher}` : ''}
                         </p>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line line-clamp-4">
+                          {book.shortDesc}
+                        </p>
+                        <div className="pt-1 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailBook(book)}
+                            className="px-3 py-1.5 rounded-lg bg-[#0369A1] hover:bg-[#075985] text-white text-xs font-bold cursor-pointer"
+                          >
+                            XEM CHI TIẾT
+                          </button>
+                          {hasFile && uploaded && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenUploadedFile(uploaded, 'read')}
+                              className="px-3 py-1.5 rounded-lg border border-[#0284C7] text-[#0369A1] hover:bg-sky-50 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Đọc file</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setDetailBook(book)}
-                          className="px-3 py-1.5 rounded-lg bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
-                        >
-                          Xem
-                        </button>
-                      </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
