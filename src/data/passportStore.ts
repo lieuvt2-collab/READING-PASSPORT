@@ -1186,7 +1186,7 @@ export function deleteCitizenAccount(citizenId: string): void {
   }
 }
 
-export function buildCsvReport(mode: 'monthly' | 'yearly' | 'allTime' | 'full'): string {
+export function buildCsvReport(_mode: 'monthly' | 'yearly' | 'allTime' | 'full' = 'allTime'): string {
   const citizens = getAllCitizens();
   const books = getAllBooks();
 
@@ -1200,15 +1200,13 @@ export function buildCsvReport(mode: 'monthly' | 'yearly' | 'allTime' | 'full'):
 
   const rows: string[][] = [
     [
+      'Hạng',
       'Mã chuẩn (Citizen ID)',
       'Họ và tên',
       'Lớp học',
       'Biệt danh đọc sách',
       'Năm học',
-      'Số sách tháng',
-      'Số sách năm',
-      'Tổng sách toàn thời gian',
-      'Hạng tổng',
+      'Tổng số sách đã đọc',
       'Điểm check TB (%)',
       'Đánh giá sách TB (/5)',
       'Trạng thái hoạt động',
@@ -1225,11 +1223,7 @@ export function buildCsvReport(mode: 'monthly' | 'yearly' | 'allTime' | 'full'):
     return { citizen: c, stats, citizenBooks };
   });
 
-  enriched.sort((a, b) => {
-    if (mode === 'monthly') return b.stats.monthlyBooks - a.stats.monthlyBooks;
-    if (mode === 'yearly') return b.stats.yearlyBooks - a.stats.yearlyBooks;
-    return b.stats.totalBooks - a.stats.totalBooks;
-  });
+  enriched.sort((a, b) => a.stats.overallRank - b.stats.overallRank);
 
   for (const item of enriched) {
     const status =
@@ -1239,15 +1233,13 @@ export function buildCsvReport(mode: 'monthly' | 'yearly' | 'allTime' | 'full'):
           ? 'Hoạt động tốt'
           : 'Cần nhắc đọc';
     rows.push([
+      `#${item.stats.overallRank}`,
       item.citizen.citizenId,
       item.citizen.fullName,
       item.citizen.className,
       item.citizen.nickname,
       item.citizen.schoolYear,
-      String(item.stats.monthlyBooks),
-      String(item.stats.yearlyBooks),
       String(item.stats.totalBooks),
-      `#${item.stats.overallRank}`,
       String(item.stats.avgQuizScore),
       String(item.stats.avgBookRating),
       status,

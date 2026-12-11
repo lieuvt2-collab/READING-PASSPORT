@@ -8,6 +8,7 @@ interface JourneyMapProps {
   stats: CitizenStats;
   books: BookRecord[];
   seamless?: boolean;
+  fullBleed?: boolean;
   onStartCheckIn?: (bookNum?: number) => void;
   onOpenMiniGame?: () => void;
 }
@@ -162,7 +163,7 @@ function StorybookAirplaneSvg({ className = 'w-20 h-14 sm:w-28 sm:h-20' }: { cla
 export function JourneyMap({
   stats,
   books,
-  seamless = true,
+  fullBleed = false,
   onStartCheckIn,
   onOpenMiniGame,
 }: JourneyMapProps) {
@@ -226,16 +227,14 @@ export function JourneyMap({
   ].join(' ');
 
   const renderSkyIslandsStage = (isExpanded: boolean) => (
-    <div className="overflow-x-auto">
+    <div className={isExpanded ? 'w-full h-full overflow-x-auto' : 'overflow-x-auto w-full'}>
       <div
         className={`relative w-full ${
           isExpanded
-            ? 'min-w-[880px] aspect-[16/8.6] rounded-[26px]'
-            : 'min-w-[780px] aspect-[16/8.2] rounded-[28px]'
-        } ${
-          !isExpanded && seamless
-            ? 'border-[3px] border-white/95 shadow-[0_18px_46px_rgba(7,38,99,0.3)]'
-            : 'border-2 border-white/90 shadow-[0_14px_34px_rgba(14,74,132,0.18)]'
+            ? 'min-w-[900px] h-full min-h-[540px] rounded-none'
+            : fullBleed
+              ? 'min-w-[780px] aspect-[16/8.2] lg:min-h-[calc(100vh-225px)] rounded-none border-y-2 border-white/85 shadow-[0_14px_38px_rgba(7,38,99,0.24)]'
+              : 'min-w-[780px] aspect-[16/8.2] rounded-[24px] border-2 border-white/90 shadow-[0_14px_34px_rgba(14,74,132,0.18)]'
         } overflow-hidden bg-gradient-to-b from-[#55BAF9] via-[#8ED5FF] to-[#CBEBFF] select-none`}
       >
         {/* Crisp 4-Island Sky Background Artwork */}
@@ -245,7 +244,9 @@ export function JourneyMap({
             alt="Bản đồ hành trình đọc sách 4 chặng trên mây"
             referrerPolicy="no-referrer"
             onError={() => setIslandsFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+            className={`absolute inset-0 w-full h-full pointer-events-none ${
+              isExpanded || fullBleed ? 'object-fill' : 'object-cover object-center'
+            }`}
           />
         )}
 
@@ -289,12 +290,13 @@ export function JourneyMap({
             <button
               type="button"
               onClick={() => setFullscreen(true)}
-              title="Phóng to bản đồ hành trình đọc sách"
-              aria-label="Phóng to bản đồ 20 cuốn"
-              className="px-3 py-1.5 rounded-full bg-white/90 hover:bg-white border-2 border-white shadow-sm text-xs font-extrabold text-[#0D3478] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Phóng to bản đồ toàn màn hình"
+              aria-label="Phóng to bản đồ 20 cuốn toàn màn hình"
+              className="px-3.5 py-1.5 rounded-full bg-white/92 hover:bg-white border-2 border-white shadow-sm text-xs font-extrabold text-[#0D3478] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="font-mono tabular-nums">{cappedProgress}/20</span>
+              <span>Toàn màn hình</span>
+              <span className="font-mono tabular-nums text-[#1D4ED8]">({cappedProgress}/20)</span>
             </button>
           </div>
         )}
@@ -567,33 +569,32 @@ export function JourneyMap({
         </div>
       )}
 
-      {/* Fullscreen Reading Map Lightbox */}
+      {/* True 100vw x 100vh Fullscreen Reading Map Lightbox */}
       {fullscreen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Bản đồ đọc sách toàn màn hình"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-[#0A3A96] w-screen h-screen flex flex-col"
         >
-          <div className="w-full max-w-6xl bg-white rounded-2xl p-4 sm:p-5 shadow-2xl space-y-3 max-h-[94vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <Star className="w-5 h-5 fill-[#FACC15] text-[#CA8A04]" aria-hidden="true" />
-                <h2 className="font-display text-lg sm:text-xl font-bold text-[#0D3478]">
-                  Bản Đồ Hành Trình Đọc Sách — Reading Map ({cappedProgress}/20 cuốn)
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFullscreen(false)}
-                aria-label="Đóng xem toàn màn hình"
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
+          <div className="px-4 sm:px-6 py-2.5 bg-[#08307E]/95 border-b border-sky-300/25 flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Star className="w-5 h-5 fill-[#FACC15] text-[#CA8A04] shrink-0" aria-hidden="true" />
+              <h2 className="font-display text-sm sm:text-lg font-extrabold text-white truncate">
+                Bản Đồ Hành Trình Đọc Sách — Reading Map ({cappedProgress}/20 cuốn)
+              </h2>
             </div>
-            {renderSkyIslandsStage(true)}
+            <button
+              type="button"
+              onClick={() => setFullscreen(false)}
+              aria-label="Đóng xem toàn màn hình"
+              className="px-3.5 py-1.5 rounded-full bg-white/95 hover:bg-white text-[#0B2D73] text-xs font-display font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+              <span>Thu nhỏ</span>
+            </button>
           </div>
+          <div className="flex-1 min-h-0 w-full">{renderSkyIslandsStage(true)}</div>
         </div>
       )}
     </section>

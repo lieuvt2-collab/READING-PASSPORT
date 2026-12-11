@@ -31,9 +31,7 @@ import {
   getAllBooks,
   getAllCitizens,
   getCurrentSchoolYear,
-  getMonthWindow,
   getSchoolRoster,
-  getYearWindow,
   purgeLegacyClientAdminStorage,
   removeSchoolRosterStudent,
   saveLibraryLinks,
@@ -61,7 +59,6 @@ interface AdminModalProps {
 }
 
 type AdminTab = 'stats' | 'users' | 'roster' | 'library' | 'admins' | 'viewers';
-type RankSortMode = 'full' | 'monthly' | 'yearly' | 'allTime';
 
 export function AdminModal({
   open,
@@ -72,7 +69,6 @@ export function AdminModal({
   onLibraryLinksUpdated,
 }: AdminModalProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
-  const [sortMode, setSortMode] = useState<RankSortMode>('full');
   const [searchTerm, setSearchTerm] = useState('');
   const [classFilter, setClassFilter] = useState('ALL');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -335,19 +331,6 @@ export function AdminModal({
     }
   };
 
-  const monthWin = getMonthWindow();
-  const yearWin = getYearWindow();
-
-  const monthlyBookTotal = books.filter((b) => {
-    const t = new Date(b.completedAt).getTime();
-    return t >= monthWin.start.getTime() && t < monthWin.end.getTime();
-  }).length;
-
-  const yearlyBookTotal = books.filter((b) => {
-    const t = new Date(b.completedAt).getTime();
-    return t >= yearWin.start.getTime() && t < yearWin.end.getTime();
-  }).length;
-
   const configuredLibCount = [
     libraryLinks.literature,
     libraryLinks.science,
@@ -363,11 +346,9 @@ export function AdminModal({
     stats: computeCitizenStats(c.citizenId, books, citizens),
   }));
 
-  const sortedStatsRows = [...enrichedRows].sort((a, b) => {
-    if (sortMode === 'monthly') return a.stats.monthlyRank - b.stats.monthlyRank;
-    if (sortMode === 'yearly') return a.stats.yearlyRank - b.stats.yearlyRank;
-    return a.stats.overallRank - b.stats.overallRank;
-  });
+  const sortedStatsRows = [...enrichedRows].sort(
+    (a, b) => a.stats.overallRank - b.stats.overallRank
+  );
 
   const filteredCitizens = enrichedRows.filter(({ citizen: c }) => {
     const matchesClass = classFilter === 'ALL' || c.className === classFilter;
@@ -397,16 +378,16 @@ export function AdminModal({
   const handleSyncTop5 = () => {
     setRefreshTick((t) => t + 1);
     onDataUpdated();
-    flashBanner('Đã đồng bộ Bảng Xếp Hạng Top 5 theo Tháng, Năm và Toàn thời gian!');
+    flashBanner('Đã đồng bộ Bảng Xếp Hạng Top 5 theo tổng số sách đã đọc!');
   };
 
-  const handleDownloadCsv = (mode: RankSortMode) => {
-    const csv = buildCsvReport(mode);
+  const handleDownloadCsv = () => {
+    const csv = buildCsvReport('allTime');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ho-chieu-doc-sach-${mode}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `ho-chieu-doc-sach-xep-hang-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     flashBanner('Đã xuất tệp Excel/CSV chuẩn UTF-8 tiếng Việt thành công!');
@@ -904,16 +885,8 @@ export function AdminModal({
                   <strong className="font-mono text-slate-900">{citizens.length}</strong>
                 </span>
                 <span>
-                  Tháng ({monthWin.label}):{' '}
-                  <strong className="font-mono text-[#1D3E8A]">{monthlyBookTotal}</strong>
-                </span>
-                <span>
-                  Năm ({yearWin.label}):{' '}
-                  <strong className="font-mono text-[#1D3E8A]">{yearlyBookTotal}</strong>
-                </span>
-                <span>
-                  Toàn thời gian:{' '}
-                  <strong className="font-mono text-slate-900">{books.length}</strong>
+                  Tổng sách đã đọc:{' '}
+                  <strong className="font-mono text-[#1D3E8A]">{books.length} cuốn</strong>
                 </span>
               </div>
             </div>
@@ -939,11 +912,11 @@ export function AdminModal({
 
               <button
                 type="button"
-                onClick={() => handleDownloadCsv('full')}
+                onClick={handleDownloadCsv}
                 className="px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-                <span>Xuất Excel Đầy đủ (3 hạng)</span>
+                <span>Xuất Excel Thống kê</span>
               </button>
 
               {!(configuredViaEnv && isPrimaryAdmin) && (
@@ -1064,48 +1037,23 @@ export function AdminModal({
           {/* TAB 1: Thống kê & Xuất Excel */}
           {tab === 'stats' && (
             <div className="space-y-4">
-              <div>
-                <h3 className="font-display text-base sm:text-lg font-extrabold text-[#0F244D]">
-                  Bảng Thống Kê Reader FSC Theo 3 Hạng
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Chọn hạng để sắp xếp bảng và xuất file Excel (.csv) gồm đầy đủ bảng xếp hạng, thông tin lớp học theo danh sách trường, hồ sơ người dùng và chi tiết sách đã đọc.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F3F6FA] border border-slate-200/80">
-                  {[
-                    { id: 'full' as const, label: 'Tổng hợp 3 hạng' },
-                    { id: 'monthly' as const, label: 'Theo tháng' },
-                    { id: 'yearly' as const, label: 'Theo năm (1/7 - 1/7)' },
-                    { id: 'allTime' as const, label: 'Toàn bộ thời gian' },
-                  ].map((pill) => {
-                    const active = sortMode === pill.id;
-                    return (
-                      <button
-                        key={pill.id}
-                        type="button"
-                        onClick={() => setSortMode(pill.id)}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#1D3E8A] text-white shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {pill.label}
-                      </button>
-                    );
-                  })}
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base sm:text-lg font-extrabold text-[#0F244D]">
+                    Bảng Xếp Hạng Reader FSC Theo Số Sách Đã Đọc
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tính thứ hạng theo tổng số sách học sinh đã đọc (nhiều sách hơn xếp trên) và xuất file Excel (.csv).
+                  </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => handleDownloadCsv(sortMode)}
+                  onClick={handleDownloadCsv}
                   className="px-3.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-800 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Xuất theo bộ lọc này</span>
+                  <span>Xuất bảng xếp hạng (.csv)</span>
                 </button>
               </div>
 
@@ -1113,14 +1061,13 @@ export function AdminModal({
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="bg-[#F8FAFC] text-slate-500 border-b border-slate-200 text-[11px] uppercase tracking-wider">
                     <tr>
-                      <th className="py-3 px-4 font-bold">Hạng tổng</th>
+                      <th className="py-3 px-4 font-bold">Hạng</th>
                       <th className="py-3 px-3 font-bold">ID</th>
                       <th className="py-3 px-3 font-bold">Họ và tên</th>
                       <th className="py-3 px-3 font-bold">Lớp</th>
                       <th className="py-3 px-3 font-bold">Năm học</th>
-                      <th className="py-3 px-3 font-bold text-right">Theo tháng</th>
-                      <th className="py-3 px-3 font-bold text-right">Theo năm</th>
-                      <th className="py-3 px-3 font-bold text-right">Toàn thời gian</th>
+                      <th className="py-3 px-3 font-bold text-right">Số sách đã đọc</th>
+                      <th className="py-3 px-3 font-bold text-right">Điểm AI TB</th>
                       <th className="py-3 px-4 font-bold text-right">Trạng thái</th>
                     </tr>
                   </thead>
@@ -1155,16 +1102,10 @@ export function AdminModal({
                             {c.schoolYear}
                           </td>
                           <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <span className="font-bold text-[#1D3E8A]">{st.monthlyBooks}</span>{' '}
-                            <span className="text-xs text-slate-400">(#{st.monthlyRank})</span>
+                            <span className="font-bold text-[#1D3E8A]">{st.totalBooks} cuốn</span>
                           </td>
-                          <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <span className="font-bold text-[#1D3E8A]">{st.yearlyBooks}</span>{' '}
-                            <span className="text-xs text-slate-400">(#{st.yearlyRank})</span>
-                          </td>
-                          <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <span className="font-bold text-slate-900">{st.totalBooks}</span>{' '}
-                            <span className="text-xs text-slate-400">(#{st.overallRank})</span>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 font-semibold">
+                            {st.avgQuizScore}%
                           </td>
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             <span

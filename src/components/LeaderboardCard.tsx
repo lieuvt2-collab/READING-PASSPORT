@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { Award, BookMarked, Calendar, Shield } from 'lucide-react';
-import type { LeaderboardData, LeaderboardPeriod } from '../types/passport';
+import { Award, BookMarked, Shield } from 'lucide-react';
+import type { LeaderboardData } from '../types/passport';
 import { AvatarStamp } from './AvatarStamp';
 
 interface LeaderboardCardProps {
@@ -9,83 +8,29 @@ interface LeaderboardCardProps {
   onOpenAdmin?: () => void;
 }
 
-const PERIOD_TABS: { key: LeaderboardPeriod; label: string }[] = [
-  { key: 'monthly', label: 'Theo tháng' },
-  { key: 'yearly', label: 'Theo năm' },
-  { key: 'allTime', label: 'Toàn bộ' },
-];
-
 export function LeaderboardCard({
   data,
   currentCitizenId,
   onOpenAdmin,
 }: LeaderboardCardProps) {
-  const [period, setPeriod] = useState<LeaderboardPeriod>('monthly');
-  const bucket = data[period];
-  const entries = bucket.entries;
-
-  const periodCaption =
-    period === 'monthly'
-      ? `Chu kỳ tháng (${bucket.rangeLabel})`
-      : period === 'yearly'
-        ? `Chu kỳ năm học (${bucket.rangeLabel})`
-        : 'Tích lũy toàn bộ thời gian';
+  const entries = data.allTime.entries;
 
   return (
     <section
       aria-label="Bảng xếp hạng Top 5 Reader FSC"
       className="bg-white/96 rounded-[24px] border border-[#DCEBFA] shadow-[0_8px_24px_rgba(18,58,128,0.1)] p-5 sm:p-6 h-full flex flex-col"
     >
-      <div className="pb-4 border-b border-slate-100 space-y-3.5">
+      <div className="pb-4 border-b border-slate-100">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-extrabold text-[#143772]">
               Top 5 Reader FSC
             </h2>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
-              Vinh danh 5 độc giả đọc sách nhiều nhất
+              Vinh danh 5 bạn đọc nhiều sách nhất
             </p>
           </div>
           <Award className="w-6 h-6 text-[#D97706] shrink-0 mt-0.5" aria-hidden="true" />
-        </div>
-
-        <div
-          role="tablist"
-          aria-label="Chọn chu kỳ xếp hạng Top 5 Reader FSC"
-          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF5FF] border border-[#D4E6FA]"
-        >
-          {PERIOD_TABS.map((tab) => {
-            const active = period === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setPeriod(tab.key)}
-                className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#1D4ED8] text-white shadow-xs'
-                    : 'text-slate-700 hover:text-[#1D4ED8] hover:bg-white/70'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-start gap-2 text-xs text-slate-600">
-          <Calendar className="w-3.5 h-3.5 text-[#2563EB] mt-0.5 shrink-0" aria-hidden="true" />
-          <p className="leading-relaxed">
-            <span>{periodCaption}</span>
-            {period === 'monthly' && (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span>Chốt kỳ tới {data.nextUpdateLabel}</span>
-              </>
-            )}
-          </p>
         </div>
       </div>
 
@@ -93,7 +38,7 @@ export function LeaderboardCard({
         <div className="py-10 text-center my-auto px-2">
           <BookMarked className="w-8 h-8 text-slate-400 mx-auto mb-2" aria-hidden="true" />
           <p className="text-sm text-slate-700 font-medium">
-            Chưa có sách được xác nhận ở hạng {bucket.label.toLowerCase()}.
+            Chưa có sách được xác nhận trên bảng xếp hạng.
           </p>
           <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
             Hãy là Reader FSC đầu tiên hoàn thành thử thách đọc hiểu để ghi danh lên bảng vàng.
@@ -160,7 +105,7 @@ export function LeaderboardCard({
 
       {onOpenAdmin && (
         <div className="pt-4 mt-4 border-t border-[#E3DCCD] flex items-center justify-between gap-3 text-xs text-slate-600">
-          <span>Dữ liệu đồng bộ theo học kỳ</span>
+          <span>Xếp hạng theo số sách đã đọc</span>
           <button
             type="button"
             onClick={onOpenAdmin}

@@ -735,8 +735,8 @@ export function DashboardView({
                       </span>
                       <span className="text-[#F59E0B] text-xs" aria-hidden="true">★</span>
                     </div>
-                    <p className="mt-1 font-mono text-[9.5px] font-bold text-[#92400E]/90 tabular-nums whitespace-nowrap group-hover:underline">
-                      M #{stats.monthlyRank} · Y #{stats.yearlyRank} · F #{stats.overallRank}
+                    <p className="mt-1 font-mono text-[10px] font-bold text-[#92400E]/90 tabular-nums whitespace-nowrap group-hover:underline">
+                      {stats.totalBooks} cuốn · Xem chi tiết
                     </p>
                   </button>
 
@@ -769,8 +769,8 @@ export function DashboardView({
         {/* Home Illustrated Library Hero Banner + Frosted Reading Map OR Sub-section Workspace */}
         {activeView === 'home' ? (
           <div className="relative z-10 flex-1 w-full flex flex-col">
-            {/* Illustrated Library Hero Banner matching reference image */}
-            <section className="relative w-full min-h-[210px] sm:min-h-[245px] lg:min-h-[270px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] -mt-10 pt-10 flex items-center justify-center">
+            {/* Compact Illustrated Library Hero Banner so the Full-Screen Map dominates below */}
+            <section className="relative w-full min-h-[155px] sm:min-h-[180px] lg:min-h-[195px] overflow-hidden bg-gradient-to-b from-[#0A47A8] via-[#1262D1] to-[#6CC4FA] -mt-10 pt-9 flex items-center justify-center">
               <img
                 src={heroBannerImg}
                 alt={
@@ -788,46 +788,43 @@ export function DashboardView({
               />
               <div
                 aria-hidden="true"
-                className="absolute bottom-0 inset-x-0 h-8 bg-gradient-to-t from-[#6CC4FA] to-transparent pointer-events-none"
+                className="absolute bottom-0 inset-x-0 h-6 bg-gradient-to-t from-[#6CC4FA] to-transparent pointer-events-none"
               />
 
               {/* Centered Embossed Title & Golden Ribbon */}
-              <div className="relative z-10 px-4 py-5 text-center flex flex-col items-center max-w-2xl">
+              <div className="relative z-10 px-4 py-3 text-center flex flex-col items-center max-w-2xl">
                 <div className="flex items-center justify-center gap-2 sm:gap-3">
                   <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
-                  <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.7)]">
+                  <h1 className="font-display text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-wide text-white leading-none drop-shadow-[0_4px_12px_rgba(4,22,68,0.7)]">
                     HỘ CHIẾU ĐỌC SÁCH
                   </h1>
                   <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFE57F] shrink-0" aria-hidden="true" />
                 </div>
 
                 {/* Golden Ribbon Banner */}
-                <div className="mt-2 px-6 sm:px-9 py-1 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
-                  <span className="font-display text-xs sm:text-base font-extrabold tracking-[0.14em] text-[#451A03]">
+                <div className="mt-1.5 px-6 sm:px-8 py-0.5 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#FACC15] to-[#E59A1A] border-2 border-[#92400E] shadow-[0_6px_16px_rgba(4,22,68,0.4)]">
+                  <span className="font-display text-xs sm:text-sm font-extrabold tracking-[0.14em] text-[#451A03]">
                     THE READING PASSPORT
                   </span>
                 </div>
 
-                <p className="mt-2.5 text-xs sm:text-sm lg:text-base font-display font-bold text-white drop-shadow-[0_2px_6px_rgba(4,22,68,0.7)]">
-                  Hành trình khám phá thế giới qua từng trang sách
+                <p className="mt-1.5 text-xs sm:text-sm font-display font-bold text-white drop-shadow-[0_2px_6px_rgba(4,22,68,0.7)]">
+                  Hành trình khám phá thế giới qua từng trang sách · Explore · Read · Grow
                 </p>
-
-                <div className="mt-2 px-5 py-1 rounded-full bg-[#0A3A96]/65 backdrop-blur-xs border border-white/60 text-[11px] sm:text-xs font-display font-extrabold text-[#FFE57F] tracking-widest shadow-sm">
-                  Explore &nbsp;·&nbsp; Read &nbsp;·&nbsp; Grow
-                </div>
               </div>
             </section>
 
-            {/* Frosted-Frame Reading Map resting above sunlit green meadow */}
-            <div className="relative z-20 px-3 sm:px-5 lg:px-7 pt-2 pb-10 max-w-[1380px] w-full mx-auto">
+            {/* Full-Screen Edge-to-Edge Reading Map */}
+            <div className="relative z-20 w-full pb-8">
               <JourneyMap
                 stats={stats}
                 books={books}
                 seamless
+                fullBleed
                 onStartCheckIn={isAdminInspect ? undefined : handleOpenCheckInForBook}
                 onOpenMiniGame={() => handleSelectNav('minigame')}
               />
-              <div className="mt-3 flex justify-center sm:justify-end">
+              <div className="mt-3 px-4 sm:px-6 flex justify-center sm:justify-end">
                 <MusicToggleButton variant="inline" />
               </div>
             </div>
@@ -866,7 +863,7 @@ export function DashboardView({
             </div>
           </div>
         ) : (
-          <div className="relative z-20 flex-1 max-w-[1260px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+          <div className="relative z-20 flex-1 w-full px-3 sm:px-5 py-4 space-y-4">
             {activeView === 'passport' && (
               <div className="space-y-4">
                 <div>
@@ -885,8 +882,8 @@ export function DashboardView({
                 <section className="bg-white/95 rounded-[24px] border border-[#DCEBFA] shadow-sm p-5 sm:p-6 space-y-5">
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
-                      { label: 'Tổng sách xác nhận', value: `${stats.totalBooks} cuốn`, sub: 'Mục tiêu năm: 20 cuốn' },
-                      { label: 'Đọc trong tháng này', value: `${stats.monthlyBooks} cuốn`, sub: 'Tính từ mùng 1 hàng tháng' },
+                      { label: 'Tổng sách xác nhận', value: `${stats.totalBooks} cuốn`, sub: 'Mục tiêu hành trình: 20 cuốn' },
+                      { label: 'Thứ hạng hiện tại', value: `#${stats.overallRank}`, sub: 'Xếp hạng theo số sách đã đọc' },
                       { label: 'Điểm check AI TB', value: `${stats.avgQuizScore}%`, sub: `Ngưỡng hiện tại: ${stats.stage.passThresholdPercent}%` },
                       { label: 'Đánh giá sách TB', value: stats.avgBookRating > 0 ? `${stats.avgBookRating}/5 ★` : 'Chưa có', sub: stats.stage.label },
                     ].map((item) => (
@@ -1192,9 +1189,9 @@ export function DashboardView({
                       </p>
                     </div>
                     <div className="rounded-2xl bg-[#FEF9E7] border border-[#FDE68A] p-3">
-                      <p className="text-[11px] font-semibold text-slate-600">Trong tháng</p>
+                      <p className="text-[11px] font-semibold text-slate-600">Chặng hiện tại</p>
                       <p className="font-display text-xl font-extrabold text-[#B45309] tabular-nums">
-                        {stats.monthlyBooks} cuốn
+                        Chặng {stats.stage.stage}/4
                       </p>
                     </div>
                     <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-3">
@@ -1272,39 +1269,30 @@ export function DashboardView({
 
               {statDetailModal === 'rank' && (
                 <>
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3">
-                      <p className="text-[11px] font-semibold text-slate-600">Hạng Tháng (M)</p>
-                      <p className="font-display text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
-                        #{stats.monthlyRank}
-                      </p>
-                      <p className="text-[10.5px] text-slate-500 tabular-nums">
-                        {stats.monthlyBooks} cuốn
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-3">
-                      <p className="text-[11px] font-semibold text-slate-600">Hạng Năm (Y)</p>
-                      <p className="font-display text-2xl font-extrabold text-[#D97706] tabular-nums">
-                        #{stats.yearlyRank}
-                      </p>
-                      <p className="text-[10.5px] text-slate-500 tabular-nums">
-                        {stats.yearlyBooks} cuốn
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-gradient-to-b from-[#FFF3A8] to-[#FDE08B] border-2 border-[#F59E0B] p-3">
-                      <p className="text-[11px] font-extrabold text-[#78350F]">Toàn bộ (F)</p>
+                  <div className="grid grid-cols-2 gap-3 text-center">
+                    <div className="rounded-2xl bg-gradient-to-b from-[#FFF3A8] to-[#FDE08B] border-2 border-[#F59E0B] p-3.5">
+                      <p className="text-[11px] font-extrabold text-[#78350F]">Thứ hạng hiện tại</p>
                       <p className="font-display text-2xl font-extrabold text-[#B45309] tabular-nums">
                         #{stats.overallRank}
                       </p>
-                      <p className="text-[10.5px] text-[#92400E] font-semibold tabular-nums">
+                      <p className="text-[10.5px] text-[#92400E] font-semibold">
+                        Xếp theo số sách đã đọc
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3.5">
+                      <p className="text-[11px] font-semibold text-slate-600">Tổng sách đã đọc</p>
+                      <p className="font-display text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
                         {stats.totalBooks} cuốn
+                      </p>
+                      <p className="text-[10.5px] text-slate-500 tabular-nums">
+                        Điểm AI TB {stats.avgQuizScore}%
                       </p>
                     </div>
                   </div>
 
                   <div className="space-y-2">
                     <p className="text-xs font-display font-extrabold text-[#0B2D73]">
-                      Top 5 Reader FSC (Tích lũy toàn bộ):
+                      Top 5 Reader FSC (Nhiều sách nhất):
                     </p>
                     <ol className="divide-y divide-slate-100 rounded-2xl border border-[#DCEBFA] bg-[#F8FBFF] px-3.5">
                       {leaderboardData.allTime.entries.map((entry) => {
